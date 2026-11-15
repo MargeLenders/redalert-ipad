@@ -18,3 +18,5 @@ bool MacSDL_IsTextInputActive(void);
 void MacSDL_SetTextInputRect(int x, int y, int w, int h);
 void MacSDL_SetInGame(bool in_game);
 bool MacSDL_IsInGame(void);
+void MacSDL_GetWindowSize(int *w, int *h);
+void Sync_Portrait_Tactical_Viewport(void);

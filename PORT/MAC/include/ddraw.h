@@ -2,6 +2,7 @@
 
 #include "windows.h"
 #include "mac_sdl_runtime.h"
+#include "ra_portrait_layout.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -218,7 +219,7 @@ public:
 class IDirectDrawSurface {
 public:
 	IDirectDrawSurface(int w, int h, DWORD caps, void *external)
-		: width(w), height(h), pitch(w), caps(caps), pixels((unsigned char *)external), owns_pixels(external == 0), palette(0)
+		: width(w), height(h), pitch(w), caps(caps), pixels((unsigned char *)external), owns_pixels(external == 0), palette(0), active_height(h >= 400 ? 400 : h)
 	{
 		if (width < 1) width = 1;
 		if (height < 1) height = 1;
@@ -251,7 +252,8 @@ public:
 	HRESULT Unlock(LPVOID)
 	{
 		if (caps & DDSCAPS_PRIMARYSURFACE) {
-			MacSDL_Present8(pixels, width, height, pitch);
+			int present_h = (active_height > 0) ? active_height : ((height >= 400) ? 400 : height);
+			MacSDL_Present8(pixels, width, present_h, pitch);
 		}
 		return DD_OK;
 	}
@@ -279,7 +281,8 @@ public:
 				memset(pixels + y * pitch + left, color, right - left);
 			}
 			if (caps & DDSCAPS_PRIMARYSURFACE) {
-				MacSDL_Present8(pixels, width, height, pitch);
+				int present_h = (active_height > 0) ? active_height : ((height >= 400) ? 400 : height);
+				MacSDL_Present8(pixels, width, present_h, pitch);
 			}
 			return DD_OK;
 		}
@@ -354,7 +357,8 @@ public:
 			}
 		}
 		if (caps & DDSCAPS_PRIMARYSURFACE) {
-			MacSDL_Present8(pixels, width, height, pitch);
+			int present_h = (active_height > 0) ? active_height : ((height >= 400) ? 400 : height);
+			MacSDL_Present8(pixels, width, present_h, pitch);
 		}
 		return DD_OK;
 	}
@@ -374,6 +378,7 @@ public:
 	unsigned char *pixels;
 	bool owns_pixels;
 	IDirectDrawPalette *palette;
+	int active_height;
 };
 
 class IDirectDraw {
@@ -386,6 +391,11 @@ public:
 		DWORD caps = desc->ddsCaps.dwCaps;
 		int width = (caps & DDSCAPS_PRIMARYSURFACE) ? mode_width : (int)desc->dwWidth;
 		int height = (caps & DDSCAPS_PRIMARYSURFACE) ? mode_height : (int)desc->dwHeight;
+#ifdef RA_PORTRAIT_MAX_BUFFER_H
+		if (width >= 640 && height < RA_PORTRAIT_MAX_BUFFER_H) {
+			height = RA_PORTRAIT_MAX_BUFFER_H;
+		}
+#endif
 		void *external = (desc->dwFlags & DDSD_LPSURFACE) ? desc->lpSurface : 0;
 		*surface = new IDirectDrawSurface(width, height, caps, external);
 		return *surface ? DD_OK : DDERR_OUTOFMEMORY;

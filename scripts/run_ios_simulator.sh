@@ -5,7 +5,7 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD_DIR="$ROOT_DIR/ios/build-simulator"
 BUNDLE_ID="${RA_IOS_BUNDLE_IDENTIFIER:-com.raport.redalert}"
 DO_BUILD=1
-LANDSCAPE=1
+ORIENTATION="${RA_ORIENTATION:-portrait}"
 DEVICE_SELECTOR=""
 SIMULATOR_UDID=""
 SIMULATOR_NAME=""
@@ -21,7 +21,8 @@ Options:
   --no-build        Reuse the existing simulator app bundle
   --build-dir DIR   CMake build directory (default: ios/build-simulator)
   --device NAME     Boot and launch on the named simulator or UDID
-  --landscape       Rotate Simulator.app to landscape before launch (default)
+  --portrait        Rotate Simulator.app to portrait before launch (default)
+  --landscape       Rotate Simulator.app to landscape before launch
   --no-landscape    Leave the Simulator.app window in its current orientation
   -h, --help        Show this help
 USAGE
@@ -98,17 +99,23 @@ boot_simulator_if_needed() {
   xcrun simctl bootstatus "$SIMULATOR_UDID" -b
 }
 
-rotate_simulator_landscape() {
-  if [[ "$LANDSCAPE" -eq 0 ]]; then
+rotate_simulator_orientation() {
+  if [[ "$ORIENTATION" == "none" ]]; then
     return
   fi
   if ! command -v osascript >/dev/null 2>&1; then
     return
   fi
 
+  local target_orientation="Portrait"
+  if [[ "$ORIENTATION" == "landscape" ]]; then
+    target_orientation="Landscape Right"
+  fi
+
   open -a Simulator --args -CurrentDeviceUDID "$SIMULATOR_UDID" >/dev/null 2>&1 || true
-  if ! SIMULATOR_NAME="$SIMULATOR_NAME" osascript >/dev/null <<'APPLESCRIPT'; then
+  if ! SIMULATOR_NAME="$SIMULATOR_NAME" TARGET_ORIENT="$target_orientation" osascript >/dev/null <<'APPLESCRIPT'; then
 set targetName to system attribute "SIMULATOR_NAME"
+set targetOrient to system attribute "TARGET_ORIENT"
 tell application "Simulator" to activate
 delay 0.5
 tell application "System Events"
@@ -127,12 +134,16 @@ tell application "System Events"
       click targetItem
       delay 0.3
     end if
-    click menu item "Landscape Right" of menu "Orientation" of menu item "Orientation" of menu "Device" of menu bar item "Device" of menu bar 1
+    click menu item targetOrient of menu "Orientation" of menu item "Orientation" of menu "Device" of menu bar item "Device" of menu bar 1
   end tell
 end tell
 APPLESCRIPT
-    echo "warning: unable to rotate Simulator.app to landscape; use Device > Orientation > Landscape Right." >&2
+    echo "warning: unable to rotate Simulator.app to $target_orientation; use Device > Orientation > $target_orientation." >&2
   fi
+}
+
+rotate_simulator_landscape() {
+  rotate_simulator_orientation
 }
 
 run_build() {
@@ -161,12 +172,16 @@ while [[ $# -gt 0 ]]; do
       DEVICE_SELECTOR="$2"
       shift 2
       ;;
+    --portrait)
+      ORIENTATION="portrait"
+      shift
+      ;;
     --landscape)
-      LANDSCAPE=1
+      ORIENTATION="landscape"
       shift
       ;;
     --no-landscape)
-      LANDSCAPE=0
+      ORIENTATION="none"
       shift
       ;;
     -h|--help)
@@ -203,5 +218,12 @@ fi
 
 boot_simulator_if_needed
 rotate_simulator_landscape
+if [[ "$ORIENTATION" == "portrait" ]]; then
+  export SIMCTL_CHILD_RA_PORTRAIT=1
+  export SIMCTL_CHILD_RA_IOS_ORIENTATION=portrait
+elif [[ "$ORIENTATION" == "landscape" ]]; then
+  export SIMCTL_CHILD_RA_PORTRAIT=0
+  export SIMCTL_CHILD_RA_IOS_ORIENTATION=landscape
+fi
 xcrun simctl install "$SIMULATOR_UDID" "$APP"
 xcrun simctl launch "$SIMULATOR_UDID" "$BUNDLE_ID"

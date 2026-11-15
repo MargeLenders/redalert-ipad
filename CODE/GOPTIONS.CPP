@@ -93,6 +93,7 @@ void GameOptionsClass::Process(void)
 	}
 
 
+	Adjust_Variables_For_Resolution();
 	Set_Logic_Page(SeenBuff);
 
 	/*
@@ -140,7 +141,7 @@ void GameOptionsClass::Process(void)
 #else
 		if (index < 5) {
 #endif
-			y = (SeenBuff.Get_Height() - OptionHeight)/2 + ButtonY + ((OButtonHeight+2) * index);
+			y = OptionY + ButtonY + ((OButtonHeight+2) * index);
 		} else {
 			y = OptionY + ButtonResumeY;
 		}
@@ -571,6 +572,10 @@ void GameOptionsClass::Process(void)
 	*/
 	Keyboard->Clear();
 	HidPage.Clear();
+	Map.SidebarClass::IsToRedraw = true;
+	Map.PowerClass::IsToRedraw = true;
+	Map.Column[0].Flag_To_Redraw();
+	Map.Column[1].Flag_To_Redraw();
 	Map.Flag_To_Redraw(true);
 	Map.Render();
 }

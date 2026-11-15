@@ -6,6 +6,7 @@
 static bool g_mode_result = true;
 static PALETTEENTRY g_last_palette[256];
 static int g_last_palette_count = 0;
+static int g_last_present_height = 0;
 
 bool MacSDL_SetMode(int, int) { return g_mode_result; }
 void MacSDL_Shutdown(void) {}
@@ -17,7 +18,10 @@ void MacSDL_SetPalette(PALETTEENTRY const *entries, int count)
 		memcpy(g_last_palette, entries, sizeof(PALETTEENTRY) * count);
 	}
 }
-void MacSDL_Present8(unsigned char const *, int, int, int) {}
+void MacSDL_Present8(unsigned char const *, int, int height, int)
+{
+	g_last_present_height = height;
+}
 void MacSDL_PumpEvents(void) {}
 bool MacSDL_QuitRequested(void) { return false; }
 
@@ -147,6 +151,23 @@ int main(void)
 	if (draw.SetDisplayMode(320, 200, 8) != DDERR_INVALIDMODE) {
 		return fail("SetDisplayMode should fail when the SDL mode cannot be created");
 	}
+
+	IDirectDrawSurface primary(640, 1200, DDSCAPS_PRIMARYSURFACE, 0);
+	if (primary.active_height != 400) return fail("primary active_height should initialize to 400");
+	primary.Unlock(0);
+	if (g_last_present_height != 400) return fail("primary unlock should present 400 lines initially");
+
+	RECT partial_rect = { 100, 50, 400, 265 };
+	IDirectDrawSurface sub(300, 215, 0, 0);
+	RECT sub_rect = { 0, 0, 300, 215 };
+	if (primary.Blt(&partial_rect, &sub, &sub_rect, DDBLT_WAIT, 0) != DD_OK) return fail("partial blit failed");
+	if (primary.active_height != 400) return fail("partial blit must not change active_height to dest.bottom");
+	if (g_last_present_height != 400) return fail("partial blit on primary must still present full active_height");
+
+	primary.active_height = 700;
+	if (primary.Blt(&partial_rect, &sub, &sub_rect, DDBLT_WAIT, 0) != DD_OK) return fail("partial blit failed");
+	if (primary.active_height != 700) return fail("partial blit must preserve explicitly configured active_height");
+	if (g_last_present_height != 700) return fail("partial blit on primary must present active_height 700");
 
 	return 0;
 }

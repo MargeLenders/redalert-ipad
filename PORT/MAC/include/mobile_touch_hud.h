@@ -33,6 +33,7 @@ struct MobileTouchHudAction {
 
 struct MobileTouchHUD {
 	int collapsed;
+	int is_portrait;
 	int active_button;
 	long long active_finger;
 	int finger_inside;
@@ -43,12 +44,14 @@ struct MobileTouchHUD {
 	int group_assigned[4];
 	unsigned long last_group_tap_tick[4];
 	int last_tapped_group;
+	int deck_y;
 };
 
 static inline void MobileTouchHud_Init(MobileTouchHUD *hud)
 {
 	if (!hud) return;
 	hud->collapsed = 0;
+	hud->is_portrait = 0;
 	hud->active_button = HUD_BTN_NONE;
 	hud->active_finger = 0;
 	hud->finger_inside = 0;
@@ -56,11 +59,90 @@ static inline void MobileTouchHud_Init(MobileTouchHUD *hud)
 	hud->long_press_triggered = 0;
 	hud->force_attack_held = 0;
 	hud->force_attack_latched = 0;
+	hud->deck_y = 478;
 	for (int i = 0; i < 4; ++i) {
 		hud->group_assigned[i] = 0;
 		hud->last_group_tap_tick[i] = 0;
 	}
 	hud->last_tapped_group = -1;
+}
+
+static inline void MobileTouchHud_SetPortrait(MobileTouchHUD *hud, int portrait)
+{
+	if (hud) {
+		hud->is_portrait = portrait ? 1 : 0;
+	}
+}
+
+static inline int MobileTouchHud_GetButtonRectPortrait(
+	MobileTouchHUD const *hud,
+	int button_id,
+	int *x,
+	int *y,
+	int *w,
+	int *h)
+{
+	if (!hud) return 0;
+
+	int by = (hud->deck_y > 0) ? (hud->deck_y + 7) : 485;
+
+	if (hud->collapsed) {
+		if (button_id == HUD_BTN_TOGGLE) {
+			if (x) *x = 156;
+			if (y) *y = by;
+			if (w) *w = 26;
+			if (h) *h = 28;
+			return 1;
+		}
+		return 0;
+	}
+
+	int bx = 156;
+	int bw = 36;
+	int bh = 28;
+
+	switch (button_id) {
+		case HUD_BTN_TOGGLE:
+			bx = 156;
+			bw = 26;
+			break;
+		case HUD_BTN_FORCE_ATTACK:
+			bx = 186;
+			bw = 36;
+			break;
+		case HUD_BTN_GROUP_1:
+			bx = 226;
+			bw = 36;
+			break;
+		case HUD_BTN_GROUP_2:
+			bx = 266;
+			bw = 36;
+			break;
+		case HUD_BTN_GROUP_3:
+			bx = 306;
+			bw = 36;
+			break;
+		case HUD_BTN_GROUP_4:
+			bx = 346;
+			bw = 36;
+			break;
+		case HUD_BTN_STOP:
+			bx = 386;
+			bw = 36;
+			break;
+		case HUD_BTN_SCATTER:
+			bx = 426;
+			bw = 36;
+			break;
+		default:
+			return 0;
+	}
+
+	if (x) *x = bx;
+	if (y) *y = by;
+	if (w) *w = bw;
+	if (h) *h = bh;
+	return 1;
 }
 
 static inline int MobileTouchHud_GetButtonRect(
@@ -72,6 +154,10 @@ static inline int MobileTouchHud_GetButtonRect(
 	int *h)
 {
 	if (!hud) return 0;
+
+	if (hud->is_portrait) {
+		return MobileTouchHud_GetButtonRectPortrait(hud, button_id, x, y, w, h);
+	}
 
 	if (hud->collapsed) {
 		if (button_id == HUD_BTN_TOGGLE) {

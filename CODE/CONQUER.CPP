@@ -27,6 +27,7 @@ B<A> test;
 
 #include	"function.h"
 #include	"mac_sdl_runtime.h"
+#include	"ra_portrait_layout.h"
 #ifdef WIN32
 #ifdef WINSOCK_IPX
 #include	"WSProto.h"
@@ -242,7 +243,11 @@ void Main_Game(int argc, char * argv[])
 						case SDLG_SPECIAL:
 							Map.Help_Text(TXT_NONE);
 							Map.Override_Mouse_Shape(MOUSE_NORMAL, false);
+							MacSDL_SetInGame(false);
+							Sync_Portrait_Tactical_Viewport();
 							Special_Dialog();
+							MacSDL_SetInGame(true);
+							Sync_Portrait_Tactical_Viewport();
 							Map.Revert_Mouse_Shape();
 							SpecialDialog = SDLG_NONE;
 							break;
@@ -250,7 +255,16 @@ void Main_Game(int argc, char * argv[])
 						case SDLG_OPTIONS:
 							Map.Help_Text(TXT_NONE);
 							Map.Override_Mouse_Shape(MOUSE_NORMAL, false);
+							MacSDL_SetInGame(false);
+							Sync_Portrait_Tactical_Viewport();
 							Options.Process();
+							MacSDL_SetInGame(true);
+							Sync_Portrait_Tactical_Viewport();
+							Map.SidebarClass::IsToRedraw = true;
+							Map.PowerClass::IsToRedraw = true;
+							Map.Column[0].Flag_To_Redraw();
+							Map.Column[1].Flag_To_Redraw();
+							Map.Flag_To_Redraw(true);
 							Map.Revert_Mouse_Shape();
 							SpecialDialog = SDLG_NONE;
 							break;
@@ -258,9 +272,13 @@ void Main_Game(int argc, char * argv[])
 						case SDLG_SURRENDER:
 							Map.Help_Text(TXT_NONE);
 							Map.Override_Mouse_Shape(MOUSE_NORMAL, false);
+							MacSDL_SetInGame(false);
+							Sync_Portrait_Tactical_Viewport();
 							if (Surrender_Dialog(TXT_SURRENDER)) {
 								PlayerPtr->Flag_To_Lose();
 							}
+							MacSDL_SetInGame(true);
+							Sync_Portrait_Tactical_Viewport();
 							SpecialDialog = SDLG_NONE;
 							Map.Revert_Mouse_Shape();
 							break;
@@ -307,7 +325,11 @@ void Main_Game(int argc, char * argv[])
 					case SDLG_SPECIAL:
 						Map.Help_Text(TXT_NONE);
 						Map.Override_Mouse_Shape(MOUSE_NORMAL, false);
+						MacSDL_SetInGame(false);
+						Sync_Portrait_Tactical_Viewport();
 						Special_Dialog();
+						MacSDL_SetInGame(true);
+						Sync_Portrait_Tactical_Viewport();
 						Map.Revert_Mouse_Shape();
 						SpecialDialog = SDLG_NONE;
 						break;
@@ -315,13 +337,16 @@ void Main_Game(int argc, char * argv[])
 					case SDLG_OPTIONS:
 						Map.Help_Text(TXT_NONE);
 						Map.Override_Mouse_Shape(MOUSE_NORMAL, false);
-#if defined(RA_MOBILE_TOUCH)
 						MacSDL_SetInGame(false);
-#endif
+						Sync_Portrait_Tactical_Viewport();
 						Options.Process();
-#if defined(RA_MOBILE_TOUCH)
 						MacSDL_SetInGame(true);
-#endif
+						Sync_Portrait_Tactical_Viewport();
+						Map.SidebarClass::IsToRedraw = true;
+						Map.PowerClass::IsToRedraw = true;
+						Map.Column[0].Flag_To_Redraw();
+						Map.Column[1].Flag_To_Redraw();
+						Map.Flag_To_Redraw(true);
 						Map.Revert_Mouse_Shape();
 						SpecialDialog = SDLG_NONE;
 						break;
@@ -329,9 +354,13 @@ void Main_Game(int argc, char * argv[])
 					case SDLG_SURRENDER:
 						Map.Help_Text(TXT_NONE);
 						Map.Override_Mouse_Shape(MOUSE_NORMAL, false);
+						MacSDL_SetInGame(false);
+						Sync_Portrait_Tactical_Viewport();
 						if (Surrender_Dialog(TXT_SURRENDER)) {
 							OutList.Add(EventClass(EventClass::DESTRUCT));
 						}
+						MacSDL_SetInGame(true);
+						Sync_Portrait_Tactical_Viewport();
 						SpecialDialog = SDLG_NONE;
 						Map.Revert_Mouse_Shape();
 						break;
@@ -380,6 +409,7 @@ void Main_Game(int argc, char * argv[])
 		*/
 #if defined(RA_MOBILE_TOUCH)
 		MacSDL_SetInGame(false);
+		Sync_Portrait_Tactical_Viewport();
 #endif
 		BlackPalette.Set(FADE_PALETTE_SLOW);
 		VisiblePage.Clear();
@@ -2088,6 +2118,73 @@ extern void Check_For_Focus_Loss(void);
 void Reallocate_Big_Shape_Buffer(void);
 #endif	//WIN32
 
+void Sync_Portrait_Tactical_Viewport(void)
+{
+	int win_w = 640;
+	int win_h = 400;
+	MacSDL_GetWindowSize(&win_w, &win_h);
+
+	bool is_portrait = (RAPortrait_IsActive(win_w, win_h) != 0);
+	if (!MacSDL_IsInGame() || InMovie || !is_portrait) {
+		if (SeenBuff.Get_Height() != 400) {
+			SeenBuff.Attach(&VisiblePage, 0, 0, 640, 400);
+			HidPage.Attach(&HiddenPage, 0, 0, 640, 400);
+			if (VisiblePage.Get_DD_Surface()) {
+				VisiblePage.Get_DD_Surface()->active_height = 400;
+			}
+			if (HiddenPage.Get_DD_Surface()) {
+				HiddenPage.Get_DD_Surface()->active_height = 400;
+			}
+			WindowList[0][WINDOWHEIGHT] = 400;
+			Map.Set_View_Dimensions(0, 16, 20, 16);
+			Map.Redraw_Tab();
+			Map.SidebarClass::IsToRedraw = true;
+			Map.PowerClass::IsToRedraw = true;
+			Map.Column[0].Flag_To_Redraw();
+			Map.Column[1].Flag_To_Redraw();
+			Map.Flag_To_Redraw(true);
+		}
+		return;
+	}
+
+	int cw = RA_PORTRAIT_CANVAS_W;
+	int ch = (win_w > 0 && win_h > 0) ? (int)(((long long)win_h * cw) / win_w) : RA_PORTRAIT_CANVAS_H;
+	if (ch < RA_PORTRAIT_CANVAS_H) {
+		ch = RA_PORTRAIT_CANVAS_H;
+	}
+
+	int avail_h = ch - 20 - 162;
+	int num_cells = avail_h / 24;
+	if (num_cells < 16) {
+		num_cells = 16;
+	}
+	if (Map.MapCellHeight > 0 && num_cells > Map.MapCellHeight) {
+		num_cells = Map.MapCellHeight;
+	}
+
+	int target_tactical_h = num_cells * 24;
+	int target_engine_h = 16 + target_tactical_h;
+
+	if (VisiblePage.Get_DD_Surface()) {
+		VisiblePage.Get_DD_Surface()->active_height = target_engine_h;
+	}
+	if (HiddenPage.Get_DD_Surface()) {
+		HiddenPage.Get_DD_Surface()->active_height = target_engine_h;
+	}
+
+	if (SeenBuff.Get_Height() != target_engine_h || Map.TacLeptonHeight != num_cells * CELL_LEPTON_H) {
+		SeenBuff.Attach(&VisiblePage, 0, 0, 640, target_engine_h);
+		HidPage.Attach(&HiddenPage, 0, 0, 640, target_engine_h);
+		WindowList[0][WINDOWHEIGHT] = target_engine_h;
+		Map.Set_View_Dimensions(0, 16, 20, num_cells);
+		Map.Redraw_Tab();
+		Map.SidebarClass::IsToRedraw = true;
+		Map.PowerClass::IsToRedraw = true;
+		Map.Column[0].Flag_To_Redraw();
+		Map.Column[1].Flag_To_Redraw();
+		Map.Flag_To_Redraw(true);
+	}
+}
 
 bool Main_Loop()
 {
@@ -2101,6 +2198,7 @@ Mono_Set_Cursor(0,0);
 	if (!GameActive) {
 #if defined(RA_MOBILE_TOUCH)
 		MacSDL_SetInGame(false);
+		Sync_Portrait_Tactical_Viewport();
 #endif
 		return(!GameActive);
 	}
@@ -2108,6 +2206,8 @@ Mono_Set_Cursor(0,0);
 #if defined(RA_MOBILE_TOUCH)
 	MacSDL_SetInGame(SpecialDialog == SDLG_NONE);
 #endif
+
+	Sync_Portrait_Tactical_Viewport();
 
 #ifdef WIN32
 	/*
@@ -4124,6 +4224,14 @@ int Get_CD_Index (int cd_drive, int timeout)
 	{
 	if (cd_drive == 2) return(0);
 	if (cd_drive == 3) return(1);
+	if (cd_drive == 4) {
+		RawFileClass file("assets/redalert/counterstrike/MAIN.MIX");
+		return file.Is_Available() ? 2 : -1;
+	}
+	if (cd_drive == 5) {
+		RawFileClass file("assets/redalert/aftermath/MAIN.MIX");
+		return file.Is_Available() ? 3 : -1;
+	}
 
 	char		volume_name[128];
 	char		buffer[128];
@@ -4503,7 +4611,7 @@ bool Force_CD_Available( int cd_desired )				//	ajw
 			if( cd_desired == CD_DVD )
 			{
 				#ifdef FRENCH
-			   	sprintf(buffer, "Insärez le %s",  _cd_name[4]);
+			   	sprintf(buffer, "Ins√©rez le %s",  _cd_name[4]);
 				#else
 				#ifdef GERMAN
 				sprintf(buffer, "Bitte %s",  _cd_name[4]);
@@ -4515,7 +4623,7 @@ bool Force_CD_Available( int cd_desired )				//	ajw
 			else if( cd_desired == CD_COUNTERSTRIKE || cd_desired == CD_AFTERMATH )
 			{
 				#ifdef FRENCH
-			   	sprintf(buffer, "Insärez le %s",  _cd_name[cd_desired]);
+			   	sprintf(buffer, "Ins√©rez le %s",  _cd_name[cd_desired]);
 				#else
 				#ifdef GERMAN
 				sprintf(buffer, "Bitte %s",  _cd_name[cd_desired]);
@@ -4899,7 +5007,7 @@ bool Force_CD_Available(int cd)
 			#endif
 
 				#ifdef FRENCH
-			   	sprintf(buffer, "Insärez le %s",  _cd_name[cd]);
+			   	sprintf(buffer, "Ins√©rez le %s",  _cd_name[cd]);
 				#else
 				#ifdef GERMAN
 				sprintf(buffer, "Bitte %s",  _cd_name[cd]);
@@ -4912,7 +5020,7 @@ bool Force_CD_Available(int cd)
 				{
 				#ifdef DVD
 				#ifdef FRENCH
-			   	sprintf(buffer, "Insärez le %s", _cd_name[4]);
+			   	sprintf(buffer, "Ins√©rez le %s", _cd_name[4]);
 				#else
 				#ifdef GERMAN 
 				sprintf(buffer, "Bitte %s", _cd_name[4]);
@@ -5446,16 +5554,19 @@ bool Is_Counterstrike_Installed (void)
 	if( !bAlreadyChecked )
 	{
 		HKEY hKey;
-		if( RegOpenKeyEx( HKEY_LOCAL_MACHINE, Game_Registry_Key(), 0, KEY_READ, &hKey ) != ERROR_SUCCESS )
-			return false;
-		DWORD dwValue;
-		DWORD dwBufSize = sizeof( DWORD );
-		if( RegQueryValueEx( hKey, "CStrikeInstalled", 0, NULL, (LPBYTE)&dwValue, &dwBufSize ) != ERROR_SUCCESS )
-			bInstalled = false;
-		else
-			bInstalled = (bool)dwValue;			//	(Presumably true, if it's there...)
-
-		RegCloseKey( hKey );
+		if( RegOpenKeyEx( HKEY_LOCAL_MACHINE, Game_Registry_Key(), 0, KEY_READ, &hKey ) == ERROR_SUCCESS )
+		{
+			DWORD dwValue;
+			DWORD dwBufSize = sizeof( DWORD );
+			if( RegQueryValueEx( hKey, "CStrikeInstalled", 0, NULL, (LPBYTE)&dwValue, &dwBufSize ) == ERROR_SUCCESS )
+				bInstalled = (bool)dwValue;
+			RegCloseKey( hKey );
+		}
+		if( !bInstalled )
+		{
+			CCFileClass file("EXPAND.MIX");
+			bInstalled = file.Is_Available();
+		}
 		bAlreadyChecked = true;
 	}
 	return bInstalled;
@@ -5476,16 +5587,19 @@ bool Is_Aftermath_Installed (void)
 	if( !bAlreadyChecked )
 	{
 		HKEY hKey;
-		if( RegOpenKeyEx( HKEY_LOCAL_MACHINE, Game_Registry_Key(), 0, KEY_READ, &hKey ) != ERROR_SUCCESS )
-			return false;
-		DWORD dwValue;
-		DWORD dwBufSize = sizeof( DWORD );
-		if( RegQueryValueEx( hKey, "AftermathInstalled", 0, NULL, (LPBYTE)&dwValue, &dwBufSize ) != ERROR_SUCCESS )
-			bInstalled = false;
-		else
-			bInstalled = (bool)dwValue;			//	(Presumably true, if it's there...)
-
-		RegCloseKey( hKey );
+		if( RegOpenKeyEx( HKEY_LOCAL_MACHINE, Game_Registry_Key(), 0, KEY_READ, &hKey ) == ERROR_SUCCESS )
+		{
+			DWORD dwValue;
+			DWORD dwBufSize = sizeof( DWORD );
+			if( RegQueryValueEx( hKey, "AftermathInstalled", 0, NULL, (LPBYTE)&dwValue, &dwBufSize ) == ERROR_SUCCESS )
+				bInstalled = (bool)dwValue;
+			RegCloseKey( hKey );
+		}
+		if( !bInstalled )
+		{
+			CCFileClass file("EXPAND2.MIX");
+			bInstalled = file.Is_Available();
+		}
 		bAlreadyChecked = true;
 	}
 	return bInstalled;

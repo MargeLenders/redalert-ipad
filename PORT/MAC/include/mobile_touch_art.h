@@ -143,7 +143,35 @@ static inline void MobileArt_DrawDockChassis(SDL_Renderer *renderer, SDL_Rect do
 	MobileArt_DrawRivet(renderer, dock.x + rivet_inset, dock.y + rivet_inset, rivet_rad);
 	MobileArt_DrawRivet(renderer, dock.x + dock.w - rivet_inset, dock.y + rivet_inset, rivet_rad);
 	MobileArt_DrawRivet(renderer, dock.x + rivet_inset, dock.y + dock.h - rivet_inset, rivet_rad);
-	MobileArt_DrawRivet(renderer, dock.x + dock.w - rivet_inset, dock.y + dock.h - rivet_inset, rivet_rad);
+}
+
+/* Draws an authentic recessed Command & Conquer cameo slot plate */
+static inline void MobileArt_DrawCameoSlot(SDL_Renderer *renderer, SDL_Rect slot, int scale)
+{
+	(void)scale;
+	/* Recessed dark interior */
+	MobileArt_SetColor(renderer, RA_CHASSIS_BG);
+	SDL_RenderFillRect(renderer, &slot);
+
+	/* Subtle brushed scanlines across slot background */
+	MobileArt_SetColor(renderer, RA_CHASSIS_BG_GRAIN);
+	for (int y = slot.y; y < slot.y + slot.h; y += 4) {
+		SDL_RenderDrawLine(renderer, slot.x, y, slot.x + slot.w - 1, y);
+	}
+
+	/* Top and Left bevel shadows (recessed into chassis) */
+	MobileArt_SetColor(renderer, RA_STEEL_SHADOW_OUTER);
+	SDL_RenderDrawLine(renderer, slot.x, slot.y, slot.x + slot.w - 1, slot.y);
+	SDL_RenderDrawLine(renderer, slot.x, slot.y, slot.x, slot.y + slot.h - 1);
+
+	MobileArt_SetColor(renderer, RA_STEEL_SHADOW_INNER);
+	SDL_RenderDrawLine(renderer, slot.x + 1, slot.y + 1, slot.x + slot.w - 2, slot.y + 1);
+	SDL_RenderDrawLine(renderer, slot.x + 1, slot.y + 1, slot.x + 1, slot.y + slot.h - 2);
+
+	/* Bottom and Right specular highlight (embossed inner rim) */
+	MobileArt_SetColor(renderer, RA_STEEL_LIGHT_INNER);
+	SDL_RenderDrawLine(renderer, slot.x, slot.y + slot.h - 1, slot.x + slot.w - 1, slot.y + slot.h - 1);
+	SDL_RenderDrawLine(renderer, slot.x + slot.w - 1, slot.y, slot.x + slot.w - 1, slot.y + slot.h - 1);
 }
 
 /* Draws panel divider groove between tactical sections */
@@ -505,6 +533,109 @@ static inline void MobileArt_DrawTacticalLetter(SDL_Renderer *renderer, SDL_Rect
 	}
 
 	MobileArt_DrawPixelGlyph(renderer, ox, oy, matrix, color, pixel_size);
+}
+
+/*
+ * Draws Hamburger Menu button [≡] for portrait top bar
+ */
+static inline void MobileArt_DrawHamburgerMenu(SDL_Renderer *renderer, SDL_Rect rect, int pressed, int scale)
+{
+	MobileArt_DrawButtonPlate(renderer, rect, pressed, 0, scale);
+	int line_thick = (scale >= 3) ? 2 : 1;
+	int margin_x = rect.w / 4;
+	if (margin_x < 4) margin_x = 4;
+	int x1 = rect.x + margin_x;
+	int x2 = rect.x + rect.w - margin_x;
+	int cy = rect.y + rect.h / 2;
+	if (pressed) {
+		x1 += 1;
+		x2 += 1;
+		cy += 1;
+	}
+	int gap = (rect.h >= 24) ? 5 : 3;
+
+	MobileArt_SetColor(renderer, RA_TACTICAL_WHITE);
+	MobileArt_DrawThickLine(renderer, x1, cy - gap, x2, cy - gap, line_thick);
+	MobileArt_DrawThickLine(renderer, x1, cy, x2, cy, line_thick);
+	MobileArt_DrawThickLine(renderer, x1, cy + gap, x2, cy + gap, line_thick);
+}
+
+/*
+ * Draws Dollar Symbol ($) for Sell button
+ */
+static inline void MobileArt_DrawDollarGlyph(SDL_Renderer *renderer, SDL_Rect rect, int pressed, int scale)
+{
+	static const unsigned char GLYPH_DOLLAR[7] = {
+		0x04, /* ..*.. */
+		0x0F, /* .**** */
+		0x14, /* *.*.. */
+		0x0E, /* .***. */
+		0x05, /* ..*.* */
+		0x1E, /* ****. */
+		0x04  /* ..*.. */
+	};
+	int pixel_size = (scale >= 3) ? 3 : (scale == 2 ? 2 : 1);
+	int gw = 5 * pixel_size;
+	int gh = 7 * pixel_size;
+	int ox = rect.x + (rect.w - gw) / 2;
+	int oy = rect.y + (rect.h - gh) / 2;
+	if (pressed) {
+		ox += 1;
+		oy += 1;
+	}
+	MobileArt_DrawPixelGlyph(renderer, ox, oy, GLYPH_DOLLAR, RA_TACTICAL_AMBER, pixel_size);
+}
+
+/*
+ * Draws Wrench / Spanner for Repair button
+ */
+static inline void MobileArt_DrawWrenchGlyph(SDL_Renderer *renderer, SDL_Rect rect, int pressed, int scale)
+{
+	static const unsigned char GLYPH_WRENCH[7] = {
+		0x1B, /* **.** */
+		0x0E, /* .***. */
+		0x04, /* ..*.. */
+		0x0A, /* .*.*. */
+		0x11, /* *...* */
+		0x0A, /* .*.*. */
+		0x04  /* ..*.. */
+	};
+	int pixel_size = (scale >= 3) ? 3 : (scale == 2 ? 2 : 1);
+	int gw = 5 * pixel_size;
+	int gh = 7 * pixel_size;
+	int ox = rect.x + (rect.w - gw) / 2;
+	int oy = rect.y + (rect.h - gh) / 2;
+	if (pressed) {
+		ox += 1;
+		oy += 1;
+	}
+	MobileArt_DrawPixelGlyph(renderer, ox, oy, GLYPH_WRENCH, RA_TACTICAL_CYAN, pixel_size);
+}
+
+/*
+ * Draws Tactical Globe / Radar Map for Zoom button
+ */
+static inline void MobileArt_DrawGlobeGlyph(SDL_Renderer *renderer, SDL_Rect rect, int pressed, int scale)
+{
+	static const unsigned char GLYPH_GLOBE[7] = {
+		0x0E, /* .***. */
+		0x15, /* *.*.* */
+		0x1F, /* ***** */
+		0x15, /* *.*.* */
+		0x1F, /* ***** */
+		0x15, /* *.*.* */
+		0x0E  /* .***. */
+	};
+	int pixel_size = (scale >= 3) ? 3 : (scale == 2 ? 2 : 1);
+	int gw = 5 * pixel_size;
+	int gh = 7 * pixel_size;
+	int ox = rect.x + (rect.w - gw) / 2;
+	int oy = rect.y + (rect.h - gh) / 2;
+	if (pressed) {
+		ox += 1;
+		oy += 1;
+	}
+	MobileArt_DrawPixelGlyph(renderer, ox, oy, GLYPH_GLOBE, RA_LED_GREEN_ON, pixel_size);
 }
 
 #ifdef __cplusplus

@@ -111,6 +111,21 @@ fetch_sdl2() {
   mv "$extracted" "$SDL_DIR"
 }
 
+apply_sdl2_patches() {
+  local patches_dir="$IOS_DIR/patches"
+  local patch_file
+  if [[ ! -d "$patches_dir" ]]; then
+    return
+  fi
+  for patch_file in "$patches_dir"/*.patch; do
+    [[ -f "$patch_file" ]] || continue
+    if patch -d "$SDL_DIR" -p1 -R --dry-run -s < "$patch_file" >/dev/null 2>&1; then
+      continue
+    fi
+    patch -d "$SDL_DIR" -p1 -s < "$patch_file"
+  done
+}
+
 configure_project() {
   local cmake_args=(
     cmake -S "$IOS_DIR" -B "$BUILD_DIR" -G Xcode
@@ -222,6 +237,7 @@ done
 verify_assets
 verify_tools
 fetch_sdl2
+apply_sdl2_patches
 configure_project
 build_project
 print_app_path

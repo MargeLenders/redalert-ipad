@@ -15,6 +15,7 @@
 #ifdef WIN32
 #include  "ccdde.h"
 #include	"ipx95.h"
+#include "ra_portrait_layout.h"
 #endif	//WIN32
 
 #ifdef MCIMPEG // Denzil 6/15/98
@@ -446,7 +447,13 @@ int main(int argc, char * argv[])
 				VisiblePage.Init( ScreenWidth , ScreenHeight , NULL , 0 , (GBC_Enum)0);
 				ModeXBuff.Init( ScreenWidth , ScreenHeight , NULL , 0 , (GBC_Enum)(GBC_VISIBLE | GBC_VIDEOMEM));
 			} else {
-				VisiblePage.Init( ScreenWidth , ScreenHeight , NULL , 0 , (GBC_Enum)(GBC_VISIBLE | GBC_VIDEOMEM));
+				int page_height = ScreenHeight;
+#ifdef RA_PORTRAIT_MAX_BUFFER_H
+				if (page_height < RA_PORTRAIT_MAX_BUFFER_H) {
+					page_height = RA_PORTRAIT_MAX_BUFFER_H;
+				}
+#endif
+				VisiblePage.Init( ScreenWidth , page_height , NULL , 0 , (GBC_Enum)(GBC_VISIBLE | GBC_VIDEOMEM));
 
 				/*
 				** Check that we really got a video memory page. Failure is fatal.
@@ -477,10 +484,10 @@ int main(int argc, char * argv[])
 						(! (video_capabilities & VIDEO_BLITTER)) ||
 						(video_capabilities & VIDEO_NO_HARDWARE_ASSIST) ||
 						!VideoBackBufferAllowed) {
-					HiddenPage.Init (ScreenWidth , ScreenHeight , NULL , 0 , (GBC_Enum)0);
+					HiddenPage.Init (ScreenWidth , page_height , NULL , 0 , (GBC_Enum)0);
 				} else {
 					//HiddenPage.Init (ScreenWidth , ScreenHeight , NULL , 0 , (GBC_Enum)0);
-					HiddenPage.Init (ScreenWidth , ScreenHeight , NULL , 0 , (GBC_Enum)GBC_VIDEOMEM);
+					HiddenPage.Init (ScreenWidth , page_height , NULL , 0 , (GBC_Enum)GBC_VIDEOMEM);
 
 					/*
 					** Make sure we really got a video memory hid page. If we didnt then things
@@ -496,7 +503,7 @@ int main(int argc, char * argv[])
 						*/
 						AllSurfaces.Remove_DD_Surface(HiddenPage.Get_DD_Surface());  // Remove the old surface from the AllSurfaces list
 						HiddenPage.Get_DD_Surface()->Release();
-						HiddenPage.Init (ScreenWidth , ScreenHeight , NULL , 0 , (GBC_Enum)0);
+						HiddenPage.Init (ScreenWidth , page_height , NULL , 0 , (GBC_Enum)0);
 					} else {
 						VisiblePage.Attach_DD_Surface(&HiddenPage);
 					}
@@ -717,7 +724,13 @@ bool InitDDraw(void)
 		}
 	else
 		{
-		VisiblePage.Init(ScreenWidth, ScreenHeight, NULL, 0, (GBC_Enum)(GBC_VISIBLE|GBC_VIDEOMEM));
+		int page_height = ScreenHeight;
+#ifdef RA_PORTRAIT_MAX_BUFFER_H
+		if (page_height < RA_PORTRAIT_MAX_BUFFER_H) {
+			page_height = RA_PORTRAIT_MAX_BUFFER_H;
+		}
+#endif
+		VisiblePage.Init(ScreenWidth, page_height, NULL, 0, (GBC_Enum)(GBC_VISIBLE|GBC_VIDEOMEM));
 
 		/* Check that we really got a video memory page. Failure is fatal. */
 		memset(&surface_capabilities, 0, sizeof(surface_capabilities));
@@ -750,11 +763,11 @@ bool InitDDraw(void)
 				|| (video_capabilities & VIDEO_NO_HARDWARE_ASSIST)
 				|| !VideoBackBufferAllowed)
 			{
-			HiddenPage.Init(ScreenWidth, ScreenHeight, NULL, 0, (GBC_Enum)0);
+			HiddenPage.Init(ScreenWidth, page_height, NULL, 0, (GBC_Enum)0);
 			}
 		else
 			{
-			HiddenPage.Init(ScreenWidth, ScreenHeight, NULL, 0, (GBC_Enum)GBC_VIDEOMEM);
+			HiddenPage.Init(ScreenWidth, page_height, NULL, 0, (GBC_Enum)GBC_VIDEOMEM);
 
 			/* Make sure we really got a video memory hid page. If we didnt then things
 			 * will run very slowly.
@@ -769,7 +782,7 @@ bool InitDDraw(void)
 				 */
 				AllSurfaces.Remove_DD_Surface(HiddenPage.Get_DD_Surface());  // Remove the old surface from the AllSurfaces list
 				HiddenPage.Get_DD_Surface()->Release();
-				HiddenPage.Init(ScreenWidth, ScreenHeight, NULL, 0, (GBC_Enum)0);
+				HiddenPage.Init(ScreenWidth, page_height, NULL, 0, (GBC_Enum)0);
 				}
 			else
 				{

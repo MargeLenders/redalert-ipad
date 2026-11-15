@@ -958,7 +958,12 @@ int Main_Menu(unsigned long )
 			if (Is_Counterstrike_Installed() == true)
 				{
 			#endif
-				if ((Keyboard->Down(KN_LSHIFT) || Keyboard->Down(KN_RSHIFT)) && Coordinates_In_Region(Keyboard->MouseQX, Keyboard->MouseQY, 260*RESFACTOR, 0, 320*RESFACTOR, 50*RESFACTOR))  {
+#if defined(RA_MOBILE_TOUCH)
+				bool ant_modifier = true;
+#else
+				bool ant_modifier = (Keyboard->Down(KN_LSHIFT) || Keyboard->Down(KN_RSHIFT));
+#endif
+				if (ant_modifier && Coordinates_In_Region(Keyboard->MouseQX, Keyboard->MouseQY, 260*RESFACTOR, 0, 320*RESFACTOR, 50*RESFACTOR))  {
 					AntsEnabled = true;
 					process = false;
 #ifdef FIXIT_VERSION_3

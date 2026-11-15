@@ -9,6 +9,7 @@
  */
 
 #include	"function.h"
+#include	"mac_sdl_runtime.h"
 #include	"msgbox.h"
 #include "gadget.h"
 
@@ -59,6 +60,10 @@ int WWMessageBox::Process(const char * msg, const char * b1txt, const char * b2t
 	void * back;
 	BOOL display;									// display level
 	int  realval[5];
+
+	bool prev_in_game = MacSDL_IsInGame();
+	MacSDL_SetInGame(false);
+	Sync_Portrait_Tactical_Viewport();
 
 #ifndef WIN32
 	int	preservex,preservey,preservew,preserveh;
@@ -434,6 +439,16 @@ int WWMessageBox::Process(const char * msg, const char * b1txt, const char * b2t
 		delete[] back;
 		back = NULL;
 		Show_Mouse();
+	}
+	MacSDL_SetInGame(prev_in_game);
+	Sync_Portrait_Tactical_Viewport();
+	if (prev_in_game) {
+		Map.Redraw_Tab();
+		Map.SidebarClass::IsToRedraw = true;
+		Map.PowerClass::IsToRedraw = true;
+		Map.Column[0].Flag_To_Redraw();
+		Map.Column[1].Flag_To_Redraw();
+		Map.Flag_To_Redraw(true);
 	}
 	return(retval);
 }

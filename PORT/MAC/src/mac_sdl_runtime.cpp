@@ -11,6 +11,7 @@
 #include "mobile_touch_hud.h"
 #include "mobile_touch_art.h"
 #include "ra_aspect_viewport.h"
+#include "ra_portrait_layout.h"
 #include <mmsystem.h>
 
 static SDL_Window *MacWindow = 0;
@@ -20,9 +21,14 @@ static uint32_t *MacFrame = 0;
 static int MacFramePixels = 0;
 static int MacWidth = 0;
 static int MacHeight = 0;
+static int MacLastPresentWidth = 0;
+static int MacLastPresentHeight = 0;
 static bool MacSDLReady = false;
+
+static void mac_present_current_texture(int width, int height);
 static bool MacQuitRequested = false;
 static bool MacFullscreen = false;
+static bool MacInGame = false;
 static SDL_threadID MacMainThread = 0;
 static uint32_t MacPalette[256];
 static MSG MacMessageQueue[512];
@@ -36,6 +42,9 @@ static int MacKeyDispatchOverride = MOBILE_KEY_MOD_NONE;
 
 #if defined(RA_MOBILE_TOUCH)
 extern bool InMovie;
+extern bool Debug_Unshroud;
+#else
+static bool InMovie = false;
 #endif
 
 #if defined(RA_MOBILE_TOUCH)
@@ -46,6 +55,10 @@ static bool MobileTouchCursorHidden = true;
 static bool MobilePointerDragCandidate = false;
 static int MobilePointerDragStartX = 0;
 static int MobilePointerDragStartY = 0;
+static long long CameoSwipeFinger = 0;
+static int CameoSwipeStartX = 0;
+static int CameoSwipeStartY = 0;
+static bool CameoSwipeActive = false;
 #endif
 
 LRESULT FAR PASCAL _export Windows_Procedure(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
@@ -107,6 +120,18 @@ static bool mac_to_logical_point(int *x, int *y)
 	if (!x || !y || !MacWindow || MacWidth <= 0 || MacHeight <= 0) {
 		return false;
 	}
+	int window_w = MacWidth;
+	int window_h = MacHeight;
+	SDL_GetWindowSize(MacWindow, &window_w, &window_h);
+	if (window_w <= 0 || window_h <= 0) {
+		return false;
+	}
+
+	if (RAPortrait_IsActive(window_w, window_h) && MacInGame && !InMovie) {
+		struct RAPortraitLayout layout = RAPortrait_ComputeLayout(window_w, window_h);
+		return RAPortrait_MapScreenToLogical(&layout, *x, *y, x, y) != 0;
+	}
+
 	RAAspectViewport viewport = mac_window_viewport();
 	return RA_MapViewportPoint(viewport, MacWidth, MacHeight, *x, *y, x, y) != 0;
 }
@@ -439,8 +464,45 @@ static bool mobile_logical_point(float normalized_x, float normalized_y, int *lo
 	screen_x = RA_ClampInt(screen_x, 0, window_w - 1);
 	screen_y = RA_ClampInt(screen_y, 0, window_h - 1);
 
+	if (RAPortrait_IsActive(window_w, window_h) && MacInGame && !InMovie) {
+		struct RAPortraitLayout layout = RAPortrait_ComputeLayout(window_w, window_h);
+		return RAPortrait_MapScreenToLogical(&layout, screen_x, screen_y, logical_x, logical_y) != 0;
+	}
+
 	RAAspectViewport viewport = RA_CalculateAspectViewport(MacWidth, MacHeight, window_w, window_h);
 	return RA_MapViewportPoint(viewport, MacWidth, MacHeight, screen_x, screen_y, logical_x, logical_y) != 0;
+}
+
+static bool mobile_canvas_point(float normalized_x, float normalized_y, int *canvas_x, int *canvas_y)
+{
+	if (!MacWindow || MacWidth <= 0 || MacHeight <= 0) {
+		if (canvas_x) *canvas_x = 0;
+		if (canvas_y) *canvas_y = 0;
+		return false;
+	}
+
+	int window_w = MacWidth;
+	int window_h = MacHeight;
+	SDL_GetWindowSize(MacWindow, &window_w, &window_h);
+	if (window_w <= 0 || window_h <= 0) {
+		if (canvas_x) *canvas_x = 0;
+		if (canvas_y) *canvas_y = 0;
+		return false;
+	}
+
+	int screen_x = (int)(normalized_x * (float)window_w);
+	int screen_y = (int)(normalized_y * (float)window_h);
+	screen_x = RA_ClampInt(screen_x, 0, window_w - 1);
+	screen_y = RA_ClampInt(screen_y, 0, window_h - 1);
+
+	if (RAPortrait_IsActive(window_w, window_h)) {
+		struct RAPortraitLayout layout = RAPortrait_ComputeLayout(window_w, window_h);
+		int cw = (layout.rects.canvas_w > 0) ? layout.rects.canvas_w : RA_PORTRAIT_CANVAS_W;
+		int ch = (layout.rects.canvas_h > 0) ? layout.rects.canvas_h : RA_PORTRAIT_CANVAS_H;
+		return RA_MapViewportPoint(layout.viewport, cw, ch, screen_x, screen_y, canvas_x, canvas_y) != 0;
+	}
+	RAAspectViewport viewport = RA_CalculateAspectViewport(MacWidth, MacHeight, window_w, window_h);
+	return RA_MapViewportPoint(viewport, MacWidth, MacHeight, screen_x, screen_y, canvas_x, canvas_y) != 0;
 }
 
 static void mobile_emit_pan_key(void *, int vk)
@@ -451,7 +513,13 @@ static void mobile_emit_pan_key(void *, int vk)
 
 static void mobile_emit_pan(float dx, float dy)
 {
-	MobilePan_EmitFingerDelta(&MobilePan, dx, dy, MacWidth, MacHeight, mobile_emit_pan_key, 0);
+	int w = MacWidth;
+	int h = MacHeight;
+	if (MobileHud.is_portrait) {
+		w = RA_PORTRAIT_CANVAS_W;
+		h = RA_PORTRAIT_CANVAS_H;
+	}
+	MobilePan_EmitFingerDelta(&MobilePan, dx, dy, w, h, mobile_emit_pan_key, 0);
 }
 
 static void mobile_apply_hud_action(MobileTouchHudAction const *action)
@@ -538,6 +606,8 @@ static void mac_destroy_video_objects(void)
 		SDL_DestroyWindow(MacWindow);
 		MacWindow = 0;
 	}
+	MacLastPresentWidth = 0;
+	MacLastPresentHeight = 0;
 }
 
 bool MacSDL_SetFullscreen(bool enabled)
@@ -574,7 +644,7 @@ bool MacSDL_SetMode(int width, int height)
 #endif
 		SDL_SetHint(SDL_HINT_RENDER_LOGICAL_SIZE_MODE, "letterbox");
 #if defined(RA_IOS) || defined(RA_ANDROID)
-		SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+		SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight Portrait PortraitUpsideDown");
 #endif
 #if defined(RA_IOS)
 		SDL_SetHint(SDL_HINT_IOS_HIDE_HOME_INDICATOR, "1");
@@ -624,7 +694,15 @@ bool MacSDL_SetMode(int width, int height)
 	if (MacFullscreen) {
 		window_flags |= SDL_WINDOW_FULLSCREEN_DESKTOP;
 	}
-	MacWindow = SDL_CreateWindow("Command & Conquer: Red Alert", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, width, height, window_flags);
+	int win_w = width;
+	int win_h = height;
+#if !defined(RA_IOS) && !defined(RA_ANDROID)
+	if (RAPortrait_IsActive(0, 1)) {
+		win_w = RA_PORTRAIT_CANVAS_W;
+		win_h = RA_PORTRAIT_CANVAS_H;
+	}
+#endif
+	MacWindow = SDL_CreateWindow("Command & Conquer: Red Alert", SDL_WINDOWPOS_CENTERED, SDL_WINDOWPOS_CENTERED, win_w, win_h, window_flags);
 	if (!MacWindow) {
 		return false;
 	}
@@ -644,8 +722,22 @@ bool MacSDL_SetMode(int width, int height)
 		SDL_Log("Red Alert renderer=%s flags=0x%08x", renderer_info.name ? renderer_info.name : "(unknown)", renderer_info.flags);
 	}
 	SDL_SetRenderDrawColor(MacRenderer, 0, 0, 0, 255);
-	MacTexture = SDL_CreateTexture(MacRenderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, width, height);
+	int tex_h = height < RA_PORTRAIT_MAX_BUFFER_H ? RA_PORTRAIT_MAX_BUFFER_H : height;
+	MacTexture = SDL_CreateTexture(MacRenderer, SDL_PIXELFORMAT_ARGB8888, SDL_TEXTUREACCESS_STREAMING, width, tex_h);
 	return MacTexture != 0;
+}
+
+void MacSDL_GetWindowSize(int *w, int *h)
+{
+	int width = MacWidth;
+	int height = MacHeight;
+	if (MacRenderer) {
+		SDL_GetRendererOutputSize(MacRenderer, &width, &height);
+	} else if (MacWindow) {
+		SDL_GetWindowSize(MacWindow, &width, &height);
+	}
+	if (w) *w = width;
+	if (h) *h = height;
 }
 
 void MacSDL_Shutdown(void)
@@ -685,6 +777,67 @@ static void mac_sdl_pump_events(bool allow_idle_delay)
 		return;
 	}
 	MacMM_PumpTimers();
+	static int auto_start_checked = -1;
+	if (auto_start_checked == -1) {
+		char const *as_env = getenv("RA_AUTO_START_MISSION");
+		auto_start_checked = (as_env && strcmp(as_env, "0") != 0 && strcmp(as_env, "false") != 0) ? 1 : 0;
+	}
+	if (auto_start_checked == 1) {
+		static uint32_t last_action_ms = 0;
+		static int step = 0;
+		uint32_t now = mac_now_ms();
+		if (InMovie) {
+			if (now - last_action_ms > 400) {
+				last_action_ms = now;
+				mac_queue_key_pulse(VK_ESCAPE);
+			}
+		} else if (!MacInGame) {
+			if (now - last_action_ms > 600) {
+				last_action_ms = now;
+				switch (step) {
+					case 0:
+					case 1:
+						mac_queue_key_pulse(VK_DOWN);
+						step++;
+						break;
+					case 2:
+					case 3:
+					case 4:
+						mac_queue_key_pulse(VK_RETURN);
+						step++;
+						break;
+					default:
+						mac_queue_key_pulse(VK_RETURN);
+						break;
+				}
+			}
+		} else {
+			static bool logged_ready = false;
+			if (!logged_ready) {
+				logged_ready = true;
+				fprintf(stderr, "RA_PORTRAIT: IN_GAME_READY\n");
+			}
+#if defined(RA_MOBILE_TOUCH)
+			char const *unshroud_env = getenv("RA_UNSHROUD");
+			if (unshroud_env && strcmp(unshroud_env, "0") != 0) {
+				Debug_Unshroud = true;
+			}
+#endif
+			static int ingame_pulses = 0;
+			if (ingame_pulses < 4 && (now - last_action_ms > 400)) {
+				last_action_ms = now;
+				ingame_pulses++;
+				mac_queue_key_pulse(VK_RETURN);
+			}
+			char const *dialog_env = getenv("RA_OPEN_OPTIONS_DIALOG");
+			static bool dialog_opened = false;
+			if (dialog_env && strcmp(dialog_env, "0") != 0 && !dialog_opened && ingame_pulses >= 4 && (now - last_action_ms > 1200)) {
+				dialog_opened = true;
+				last_action_ms = now;
+				mac_queue_key_pulse(VK_ESCAPE);
+			}
+		}
+	}
 #if defined(RA_MOBILE_TOUCH)
 	mobile_maybe_send_long_press();
 	if (!InMovie && !MacSDL_IsTextInputActive()) {
@@ -701,6 +854,16 @@ static void mac_sdl_pump_events(bool allow_idle_delay)
 			case SDL_QUIT:
 				MacQuitRequested = true;
 				mac_queue_message((HWND)(intptr_t)1, WM_DESTROY, 0, 0);
+				break;
+
+			case SDL_WINDOWEVENT:
+				if (event.window.event == SDL_WINDOWEVENT_RESIZED ||
+				    event.window.event == SDL_WINDOWEVENT_SIZE_CHANGED ||
+				    event.window.event == SDL_WINDOWEVENT_EXPOSED) {
+					if (MacRenderer && MacTexture && MacFrame && MacLastPresentWidth > 0 && MacLastPresentHeight > 0) {
+						mac_present_current_texture(MacLastPresentWidth, MacLastPresentHeight);
+					}
+				}
 				break;
 
 			case SDL_MOUSEMOTION: {
@@ -724,6 +887,34 @@ static void mac_sdl_pump_events(bool allow_idle_delay)
 				break;
 			}
 
+			case SDL_MOUSEWHEEL: {
+				int dy = event.wheel.y;
+				int dx = event.wheel.x;
+				if (event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED) {
+					dy = -dy;
+					dx = -dx;
+				}
+				if (dy > 0) {
+					for (int i = 0; i < dy; ++i) {
+						mac_queue_unmodified_key_pulse(VK_UP);
+					}
+				} else if (dy < 0) {
+					for (int i = 0; i < -dy; ++i) {
+						mac_queue_unmodified_key_pulse(VK_DOWN);
+					}
+				}
+				if (dx > 0) {
+					for (int i = 0; i < dx; ++i) {
+						mac_queue_unmodified_key_pulse(VK_RIGHT);
+					}
+				} else if (dx < 0) {
+					for (int i = 0; i < -dx; ++i) {
+						mac_queue_unmodified_key_pulse(VK_LEFT);
+					}
+				}
+				break;
+			}
+
 #if defined(RA_MOBILE_TOUCH)
 			case SDL_FINGERDOWN: {
 				int x = 0;
@@ -731,11 +922,33 @@ static void mac_sdl_pump_events(bool allow_idle_delay)
 				if (!mobile_logical_point(event.tfinger.x, event.tfinger.y, &x, &y)) {
 					break;
 				}
-				if (!InMovie && !MacSDL_IsTextInputActive() && MacSDL_IsInGame() && MobileTouchHud_HitTest(&MobileHud, x, y) != HUD_BTN_NONE) {
+				int cx = x, cy = y;
+				mobile_canvas_point(event.tfinger.x, event.tfinger.y, &cx, &cy);
+				if (MobileHud.is_portrait) {
+					int win_w = MacWidth, win_h = MacHeight;
+					if (MacWindow) SDL_GetWindowSize(MacWindow, &win_w, &win_h);
+					struct RAPortraitLayout layout = RAPortrait_ComputeLayout(win_w, win_h);
+					MobileHud.deck_y = layout.rects.deck_dst.y;
+				}
+				int hud_x = MobileHud.is_portrait ? cx : x;
+				int hud_y = MobileHud.is_portrait ? cy : y;
+				if (!InMovie && !MacSDL_IsTextInputActive() && MacSDL_IsInGame() && MobileTouchHud_HitTest(&MobileHud, hud_x, hud_y) != HUD_BTN_NONE) {
 					MobileTouchHudAction hud_action;
-					MobileTouchHud_FingerDown(&MobileHud, (long long)event.tfinger.fingerId, x, y, mac_now_ms(), &hud_action);
+					MobileTouchHud_FingerDown(&MobileHud, (long long)event.tfinger.fingerId, hud_x, hud_y, mac_now_ms(), &hud_action);
 					mobile_apply_hud_action(&hud_action);
 					break;
+				}
+				if (MobileHud.is_portrait && MacSDL_IsInGame() && !InMovie) {
+					int win_w = MacWidth, win_h = MacHeight;
+					if (MacWindow) SDL_GetWindowSize(MacWindow, &win_w, &win_h);
+					struct RAPortraitLayout layout = RAPortrait_ComputeLayout(win_w, win_h);
+					if (RAPortrait_RectContains(&layout.rects.strip_dst[0], cx, cy) ||
+					    RAPortrait_RectContains(&layout.rects.strip_dst[1], cx, cy)) {
+						CameoSwipeFinger = (long long)event.tfinger.fingerId;
+						CameoSwipeStartX = (int)(event.tfinger.x * (float)win_w);
+						CameoSwipeStartY = (int)(event.tfinger.y * (float)win_h);
+						CameoSwipeActive = true;
+					}
 				}
 				MobileTouchGestureOutput out;
 				MobileTouchGesture_Begin(&MobileTouch, (long long)event.tfinger.fingerId, x, y, mac_now_ms(), &out);
@@ -750,9 +963,37 @@ static void mac_sdl_pump_events(bool allow_idle_delay)
 				int x = 0;
 				int y = 0;
 				mobile_logical_point(event.tfinger.x, event.tfinger.y, &x, &y);
+				int cx = x, cy = y;
+				mobile_canvas_point(event.tfinger.x, event.tfinger.y, &cx, &cy);
+				int hud_x = MobileHud.is_portrait ? cx : x;
+				int hud_y = MobileHud.is_portrait ? cy : y;
 				if (MobileTouchHud_IsFingerActive(&MobileHud, (long long)event.tfinger.fingerId)) {
-					MobileTouchHud_FingerMove(&MobileHud, (long long)event.tfinger.fingerId, x, y);
+					MobileTouchHud_FingerMove(&MobileHud, (long long)event.tfinger.fingerId, hud_x, hud_y);
 					break;
+				}
+				if (CameoSwipeActive && CameoSwipeFinger == (long long)event.tfinger.fingerId) {
+					int win_w = MacWidth, win_h = MacHeight;
+					if (MacWindow) SDL_GetWindowSize(MacWindow, &win_w, &win_h);
+					struct RAPortraitLayout layout = RAPortrait_ComputeLayout(win_w, win_h);
+					int sx = (int)(event.tfinger.x * (float)win_w);
+					enum RAPortraitSwipeResult swipe = RAPortrait_DetectCameoSwipe(&layout, CameoSwipeStartX, CameoSwipeStartY, sx - CameoSwipeStartX);
+					if (swipe != RA_PORTRAIT_SWIPE_NONE) {
+						int btn_x = 0, btn_y = 0;
+						switch (swipe) {
+							case RA_PORTRAIT_SWIPE_BUILDINGS_UP:   btn_x = 516; btn_y = 384; break;
+							case RA_PORTRAIT_SWIPE_BUILDINGS_DOWN: btn_x = 548; btn_y = 384; break;
+							case RA_PORTRAIT_SWIPE_UNITS_UP:       btn_x = 586; btn_y = 384; break;
+							case RA_PORTRAIT_SWIPE_UNITS_DOWN:     btn_x = 618; btn_y = 384; break;
+							default: break;
+						}
+						if (btn_x) {
+							mac_queue_mouse_button(VK_LBUTTON, true, btn_x, btn_y);
+							mac_queue_mouse_button(VK_LBUTTON, false, btn_x, btn_y);
+						}
+						CameoSwipeStartX = sx;
+						MobileTouchGesture_Init(&MobileTouch);
+						break;
+					}
 				}
 				if (MobileTouchGesture_IsPanFinger(&MobileTouch, (long long)event.tfinger.fingerId)) {
 					MobileTouchGesture_NotifyPanMotion(&MobileTouch, (long long)event.tfinger.fingerId, x, y);
@@ -769,11 +1010,19 @@ static void mac_sdl_pump_events(bool allow_idle_delay)
 				int x = 0;
 				int y = 0;
 				mobile_logical_point(event.tfinger.x, event.tfinger.y, &x, &y);
+				int cx = x, cy = y;
+				mobile_canvas_point(event.tfinger.x, event.tfinger.y, &cx, &cy);
+				int hud_x = MobileHud.is_portrait ? cx : x;
+				int hud_y = MobileHud.is_portrait ? cy : y;
 				if (MobileTouchHud_IsFingerActive(&MobileHud, (long long)event.tfinger.fingerId)) {
 					MobileTouchHudAction hud_action;
-					MobileTouchHud_FingerUp(&MobileHud, (long long)event.tfinger.fingerId, x, y, mac_now_ms(), &hud_action);
+					MobileTouchHud_FingerUp(&MobileHud, (long long)event.tfinger.fingerId, hud_x, hud_y, mac_now_ms(), &hud_action);
 					mobile_apply_hud_action(&hud_action);
 					break;
+				}
+				if (CameoSwipeFinger == (long long)event.tfinger.fingerId) {
+					CameoSwipeActive = false;
+					CameoSwipeFinger = 0;
 				}
 				if (InMovie && MobileTouchGesture_IsTapEnd(&MobileTouch, (long long)event.tfinger.fingerId, x, y)) {
 					MobileTouchGesture_Init(&MobileTouch);
@@ -896,8 +1145,6 @@ void MacSDL_SetTextInputRect(int x, int y, int w, int h)
 	}
 }
 
-static bool MacInGame = false;
-
 void MacSDL_SetInGame(bool in_game)
 {
 	if (MacInGame != in_game) {
@@ -985,6 +1232,262 @@ static void mobile_render_touch_hud(SDL_Renderer *renderer, RAAspectViewport vie
 }
 #endif
 
+static inline SDL_Rect mac_canvas_to_render_rect(RAAspectViewport vp, struct RAPortraitRect cr, int canvas_w = RA_PORTRAIT_CANVAS_W, int canvas_h = RA_PORTRAIT_CANVAS_H)
+{
+	SDL_Rect dst;
+	int cw = (canvas_w > 0) ? canvas_w : RA_PORTRAIT_CANVAS_W;
+	int ch = (canvas_h > 0) ? canvas_h : RA_PORTRAIT_CANVAS_H;
+	dst.x = vp.x + (int)(((long long)cr.x * vp.w) / cw);
+	dst.y = vp.y + (int)(((long long)cr.y * vp.h) / ch);
+	dst.w = (int)(((long long)cr.w * vp.w) / cw);
+	dst.h = (int)(((long long)cr.h * vp.h) / ch);
+	if (dst.w < 1) dst.w = 1;
+	if (dst.h < 1) dst.h = 1;
+	return dst;
+}
+
+static inline SDL_Rect mac_engine_to_src_rect(struct RAPortraitRect er)
+{
+	SDL_Rect src;
+	src.x = er.x;
+	src.y = er.y;
+	src.w = er.w;
+	src.h = er.h;
+	return src;
+}
+
+static void mac_render_portrait_composite(SDL_Renderer *renderer, SDL_Texture *texture, int output_w, int output_h)
+{
+	if (!renderer || !texture || output_w <= 0 || output_h <= 0) {
+		return;
+	}
+
+	struct RAPortraitLayout layout = RAPortrait_ComputeLayout(output_w, output_h);
+	RAAspectViewport vp = layout.viewport;
+	struct RAPortraitSubRects const *r = &layout.rects;
+
+	SDL_SetRenderDrawBlendMode(renderer, SDL_BLENDMODE_BLEND);
+	SDL_SetRenderDrawColor(renderer, 0, 0, 0, 255);
+	SDL_RenderClear(renderer);
+
+	int cw = (r->canvas_w > 0) ? r->canvas_w : RA_PORTRAIT_CANVAS_W;
+	int ch = (r->canvas_h > 0) ? r->canvas_h : RA_PORTRAIT_CANVAS_H;
+	int scale = vp.w / cw;
+	if (scale < 1) scale = 1;
+
+#if defined(RA_MOBILE_TOUCH)
+	MobileHud.deck_y = r->deck_dst.y;
+#endif
+
+	/* 1. Top bar */
+	SDL_Rect s_opt = mac_engine_to_src_rect(r->top_options_src);
+	SDL_Rect d_opt = mac_canvas_to_render_rect(vp, r->top_options_dst, cw, ch);
+	SDL_RenderCopy(renderer, texture, &s_opt, &d_opt);
+
+	SDL_Rect s_tim = mac_engine_to_src_rect(r->top_timer_src);
+	SDL_Rect d_tim = mac_canvas_to_render_rect(vp, r->top_timer_dst, cw, ch);
+	SDL_RenderCopy(renderer, texture, &s_tim, &d_tim);
+
+	SDL_Rect s_crd = mac_engine_to_src_rect(r->top_credits_src);
+	SDL_Rect d_crd = mac_canvas_to_render_rect(vp, r->top_credits_dst, cw, ch);
+	SDL_RenderCopy(renderer, texture, &s_crd, &d_crd);
+
+	/* 2. Main tactical battlefield */
+	SDL_Rect s_tac = mac_engine_to_src_rect(r->tactical_src);
+	SDL_Rect d_tac = mac_canvas_to_render_rect(vp, r->tactical_dst, cw, ch);
+	/* 3. Bottom control deck background */
+	SDL_Rect d_deck = mac_canvas_to_render_rect(vp, r->deck_dst, cw, ch);
+
+	SDL_RenderCopy(renderer, texture, &s_tac, &d_tac);
+	MobileArt_DrawDockChassis(renderer, d_deck, scale);
+
+	/* 3A. MobileTouchHUD horizontal bar on right side */
+	SDL_Rect d_hud = mac_canvas_to_render_rect(vp, r->hud_bar_dst, cw, ch);
+#if defined(RA_MOBILE_TOUCH)
+	if (!MobileHud.collapsed) {
+		MobileArt_DrawDockChassis(renderer, d_hud, scale);
+	}
+	for (int id = 0; id < HUD_BTN_COUNT; ++id) {
+		int bx, by, bw, bh;
+		if (!MobileTouchHud_GetButtonRectPortrait(&MobileHud, id, &bx, &by, &bw, &bh)) {
+			continue;
+		}
+		struct RAPortraitRect br = { bx, by, bw, bh };
+		SDL_Rect rect = mac_canvas_to_render_rect(vp, br, cw, ch);
+		int is_active = (MobileHud.active_button == id);
+		int is_pressed = (MobileHud.active_button == id && MobileHud.finger_inside);
+		int is_force_attack_active = (id == HUD_BTN_FORCE_ATTACK && MobileTouchHud_IsForceAttackActive(&MobileHud));
+
+		MobileArt_DrawButtonPlate(renderer, rect, is_pressed, is_force_attack_active, scale);
+
+		if (id == HUD_BTN_TOGGLE) {
+			MobileArt_DrawWestwoodArrow(renderer, rect, MobileHud.collapsed, is_pressed, scale);
+		} else if (id == HUD_BTN_FORCE_ATTACK) {
+			MobileArt_DrawForceAttackReticle(renderer, rect, is_force_attack_active, is_pressed, scale);
+		} else if (id >= HUD_BTN_GROUP_1 && id <= HUD_BTN_GROUP_4) {
+			int group_idx = id - HUD_BTN_GROUP_1;
+			int digit = group_idx + 1;
+			int assigned = MobileHud.group_assigned[group_idx];
+			int group_selected = (MobileHud.last_tapped_group == group_idx);
+			MobileArt_DrawSquadDigit(renderer, rect, digit, assigned, group_selected, is_pressed, scale);
+		} else if (id == HUD_BTN_STOP) {
+			MobileArt_DrawTacticalLetter(renderer, rect, 'S', is_active, is_pressed, scale);
+		} else if (id == HUD_BTN_SCATTER) {
+			MobileArt_DrawTacticalLetter(renderer, rect, 'X', is_active, is_pressed, scale);
+		}
+	}
+#endif
+
+	/* 3B. Pure Radar (minimap without outer frame) */
+	SDL_Rect d_rad = mac_canvas_to_render_rect(vp, r->radar_dst, cw, ch);
+	SDL_Rect rad_frame = { d_rad.x - 2, d_rad.y - 2, d_rad.w + 4, d_rad.h + 4 };
+	MobileArt_SetColor(renderer, RA_STEEL_OUTLINE);
+	SDL_RenderDrawRect(renderer, &rad_frame);
+	SDL_Rect s_rad = mac_engine_to_src_rect(r->radar_src);
+	SDL_RenderCopy(renderer, texture, &s_rad, &d_rad);
+	int rivet_sz = (scale >= 3) ? 3 : 2;
+	MobileArt_DrawRivet(renderer, d_rad.x - 1, d_rad.y - 1, rivet_sz);
+	MobileArt_DrawRivet(renderer, d_rad.x + d_rad.w + 1, d_rad.y - 1, rivet_sz);
+	MobileArt_DrawRivet(renderer, d_rad.x - 1, d_rad.y + d_rad.h + 1, rivet_sz);
+	MobileArt_DrawRivet(renderer, d_rad.x + d_rad.w + 1, d_rad.y + d_rad.h + 1, rivet_sz);
+
+	/* 3C. Power Bar (next to pure radar & action buttons) */
+	SDL_Rect d_pwr = mac_canvas_to_render_rect(vp, r->power_dst, cw, ch);
+	SDL_Rect pwr_frame = { d_pwr.x - 1, d_pwr.y - 1, d_pwr.w + 2, d_pwr.h + 2 };
+	MobileArt_SetColor(renderer, RA_STEEL_OUTLINE);
+	SDL_RenderDrawRect(renderer, &pwr_frame);
+	SDL_Rect s_pwr = mac_engine_to_src_rect(r->power_src);
+	SDL_RenderCopy(renderer, texture, &s_pwr, &d_pwr);
+
+	/* 3D. Action buttons horizontal plate directly below pure radar: [Repair | Sell | Zoom] */
+	SDL_Rect d_rep = mac_canvas_to_render_rect(vp, r->action_dst[1], cw, ch);
+	SDL_Rect d_sel = mac_canvas_to_render_rect(vp, r->action_dst[0], cw, ch);
+	SDL_Rect d_zoo = mac_canvas_to_render_rect(vp, r->action_dst[2], cw, ch);
+
+	SDL_Rect bar_frame = { d_rep.x - 1, d_rep.y - 1, (d_zoo.x + d_zoo.w) - d_rep.x + 2, d_rep.h + 2 };
+	MobileArt_SetColor(renderer, RA_STEEL_OUTLINE);
+	SDL_RenderDrawRect(renderer, &bar_frame);
+
+	for (int act = 0; act < 3; ++act) {
+		SDL_Rect d_act = mac_canvas_to_render_rect(vp, r->action_dst[act], cw, ch);
+		SDL_Rect s_act = mac_engine_to_src_rect(r->action_src[act]);
+		SDL_RenderCopy(renderer, texture, &s_act, &d_act);
+	}
+
+	MobileArt_SetColor(renderer, RA_STEEL_OUTLINE);
+	SDL_RenderDrawLine(renderer, d_sel.x, d_sel.y, d_sel.x, d_sel.y + d_sel.h - 1);
+	SDL_RenderDrawLine(renderer, d_zoo.x, d_zoo.y, d_zoo.x, d_zoo.y + d_zoo.h - 1);
+
+	MobileArt_DrawRivet(renderer, bar_frame.x, bar_frame.y + bar_frame.h / 2, rivet_sz);
+	MobileArt_DrawRivet(renderer, bar_frame.x + bar_frame.w, bar_frame.y + bar_frame.h / 2, rivet_sz);
+
+	/* 3E. Row 0: Buildings Strip */
+	SDL_Rect d_strip0 = mac_canvas_to_render_rect(vp, r->strip_dst[0], cw, ch);
+	SDL_SetRenderDrawColor(renderer, 18, 22, 26, 255);
+	SDL_RenderFillRect(renderer, &d_strip0);
+	MobileArt_SetColor(renderer, RA_STEEL_OUTLINE);
+	SDL_RenderDrawRect(renderer, &d_strip0);
+	for (int i = 0; i < 4; ++i) {
+		SDL_Rect d_slot = mac_canvas_to_render_rect(vp, r->cameo_dst[0][i], cw, ch);
+		SDL_Rect s_slot = mac_engine_to_src_rect(r->cameo_src[0][i]);
+		MobileArt_DrawCameoSlot(renderer, d_slot, scale);
+		SDL_RenderCopy(renderer, texture, &s_slot, &d_slot);
+		MobileArt_SetColor(renderer, RA_STEEL_OUTLINE);
+		SDL_RenderDrawRect(renderer, &d_slot);
+	}
+	/* Stacked scroll buttons at right: Top (Right >: 90 deg) and Bottom (Left <: 270 deg) */
+	SDL_Rect d_scrtop0 = mac_canvas_to_render_rect(vp, r->scroll_dst[0][0], cw, ch);
+	SDL_Rect s_scrtop0 = mac_engine_to_src_rect(r->scroll_src[0][0]);
+	SDL_RenderCopyEx(renderer, texture, &s_scrtop0, &d_scrtop0, 90.0, NULL, SDL_FLIP_NONE);
+	MobileArt_SetColor(renderer, RA_STEEL_OUTLINE);
+	SDL_RenderDrawRect(renderer, &d_scrtop0);
+
+	SDL_Rect d_scrbtm0 = mac_canvas_to_render_rect(vp, r->scroll_dst[0][1], cw, ch);
+	SDL_Rect s_scrbtm0 = mac_engine_to_src_rect(r->scroll_src[0][1]);
+	SDL_RenderCopyEx(renderer, texture, &s_scrbtm0, &d_scrbtm0, 270.0, NULL, SDL_FLIP_NONE);
+	MobileArt_SetColor(renderer, RA_STEEL_OUTLINE);
+	SDL_RenderDrawRect(renderer, &d_scrbtm0);
+
+	/* 3F. Row 1: Units Strip */
+	SDL_Rect d_strip1 = mac_canvas_to_render_rect(vp, r->strip_dst[1], cw, ch);
+	SDL_SetRenderDrawColor(renderer, 18, 22, 26, 255);
+	SDL_RenderFillRect(renderer, &d_strip1);
+	MobileArt_SetColor(renderer, RA_STEEL_OUTLINE);
+	SDL_RenderDrawRect(renderer, &d_strip1);
+	for (int i = 0; i < 4; ++i) {
+		SDL_Rect d_slot = mac_canvas_to_render_rect(vp, r->cameo_dst[1][i], cw, ch);
+		SDL_Rect s_slot = mac_engine_to_src_rect(r->cameo_src[1][i]);
+		MobileArt_DrawCameoSlot(renderer, d_slot, scale);
+		SDL_RenderCopy(renderer, texture, &s_slot, &d_slot);
+		MobileArt_SetColor(renderer, RA_STEEL_OUTLINE);
+		SDL_RenderDrawRect(renderer, &d_slot);
+	}
+	/* Stacked scroll buttons at right: Top (Right >: 90 deg) and Bottom (Left <: 270 deg) */
+	SDL_Rect d_scrtop1 = mac_canvas_to_render_rect(vp, r->scroll_dst[1][0], cw, ch);
+	SDL_Rect s_scrtop1 = mac_engine_to_src_rect(r->scroll_src[1][0]);
+	SDL_RenderCopyEx(renderer, texture, &s_scrtop1, &d_scrtop1, 90.0, NULL, SDL_FLIP_NONE);
+	MobileArt_SetColor(renderer, RA_STEEL_OUTLINE);
+	SDL_RenderDrawRect(renderer, &d_scrtop1);
+
+	SDL_Rect d_scrbtm1 = mac_canvas_to_render_rect(vp, r->scroll_dst[1][1], cw, ch);
+	SDL_Rect s_scrbtm1 = mac_engine_to_src_rect(r->scroll_src[1][1]);
+	SDL_RenderCopyEx(renderer, texture, &s_scrbtm1, &d_scrbtm1, 270.0, NULL, SDL_FLIP_NONE);
+	MobileArt_SetColor(renderer, RA_STEEL_OUTLINE);
+	SDL_RenderDrawRect(renderer, &d_scrbtm1);
+
+	/* Divider grooves */
+	if (r->top_bar_dst.y > 0) {
+		MobileArt_DrawDividerGroove(renderer, vp.x, vp.x + vp.w, d_opt.y);
+	}
+	MobileArt_DrawDividerGroove(renderer, vp.x, vp.x + vp.w, d_tac.y);
+	MobileArt_DrawDividerGroove(renderer, vp.x, vp.x + vp.w, d_deck.y);
+}
+
+static void mac_present_current_texture(int width, int height)
+{
+	if (!MacRenderer || !MacTexture || width <= 0 || height <= 0) {
+		return;
+	}
+
+	int output_w = width;
+	int output_h = height;
+	SDL_GetRendererOutputSize(MacRenderer, &output_w, &output_h);
+	SDL_RenderSetViewport(MacRenderer, NULL);
+
+	bool is_portrait = (RAPortrait_IsActive(output_w, output_h) != 0);
+#if defined(RA_MOBILE_TOUCH)
+	MobileTouchHud_SetPortrait(&MobileHud, is_portrait ? 1 : 0);
+#endif
+
+	if (is_portrait && MacInGame && !InMovie) {
+		mac_render_portrait_composite(MacRenderer, MacTexture, output_w, output_h);
+		SDL_RenderPresent(MacRenderer);
+		return;
+	}
+
+	int landscape_w = (width > 0 && width < RA_ENGINE_CANVAS_W) ? width : RA_ENGINE_CANVAS_W;
+	int landscape_h = (height > 0 && height < RA_ENGINE_CANVAS_H) ? height : RA_ENGINE_CANVAS_H;
+	RAAspectViewport viewport = mac_renderer_viewport(landscape_w, landscape_h);
+	SDL_Rect destination;
+	destination.x = viewport.x;
+	destination.y = viewport.y;
+	destination.w = viewport.w;
+	destination.h = viewport.h;
+	if (destination.w <= 0 || destination.h <= 0) {
+		return;
+	}
+	SDL_Rect src_landscape = {0, 0, landscape_w, landscape_h};
+	SDL_SetRenderDrawColor(MacRenderer, 0, 0, 0, 255);
+	SDL_RenderClear(MacRenderer);
+	SDL_RenderCopy(MacRenderer, MacTexture, &src_landscape, &destination);
+#if defined(RA_MOBILE_TOUCH)
+	if (!InMovie && !MacSDL_IsTextInputActive() && MacSDL_IsInGame()) {
+		mobile_render_touch_hud(MacRenderer, viewport, landscape_w, landscape_h);
+	}
+#endif
+	SDL_RenderPresent(MacRenderer);
+}
+
 void MacSDL_Present8(unsigned char const *pixels, int width, int height, int pitch)
 {
 	if (!pixels || width <= 0 || height <= 0) {
@@ -1017,25 +1520,11 @@ void MacSDL_Present8(unsigned char const *pixels, int width, int height, int pit
 		}
 	}
 
-	SDL_UpdateTexture(MacTexture, 0, MacFrame, width * (int)sizeof(uint32_t));
-	RAAspectViewport viewport = mac_renderer_viewport(width, height);
-	SDL_Rect destination;
-	destination.x = viewport.x;
-	destination.y = viewport.y;
-	destination.w = viewport.w;
-	destination.h = viewport.h;
-	if (destination.w <= 0 || destination.h <= 0) {
-		return;
-	}
-	SDL_SetRenderDrawColor(MacRenderer, 0, 0, 0, 255);
-	SDL_RenderClear(MacRenderer);
-	SDL_RenderCopy(MacRenderer, MacTexture, 0, &destination);
-#if defined(RA_MOBILE_TOUCH)
-	if (!InMovie && !MacSDL_IsTextInputActive() && MacSDL_IsInGame()) {
-		mobile_render_touch_hud(MacRenderer, viewport, width, height);
-	}
-#endif
-	SDL_RenderPresent(MacRenderer);
+	SDL_Rect update_rect = {0, 0, width, height};
+	SDL_UpdateTexture(MacTexture, &update_rect, MacFrame, width * (int)sizeof(uint32_t));
+	MacLastPresentWidth = width;
+	MacLastPresentHeight = height;
+	mac_present_current_texture(width, height);
 }
 
 extern "C" BOOL MacWin_PeekMessage(MSG *msg, HWND, UINT, UINT, UINT remove)

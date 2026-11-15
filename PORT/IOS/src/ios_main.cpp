@@ -154,7 +154,7 @@ static bool copy_file(char const *source, char const *dest)
 	return ok;
 }
 
-static bool copy_directory_recursive(char const *source, char const *dest)
+static bool copy_directory_recursive(char const *source, char const *dest, bool only_missing = false)
 {
 	DIR *dir = opendir(source);
 	if (!dir) {
@@ -183,11 +183,14 @@ static bool copy_directory_recursive(char const *source, char const *dest)
 			break;
 		}
 		if (S_ISDIR(info.st_mode)) {
-			if (!copy_directory_recursive(source_path.c_str(), dest_path.c_str())) {
+			if (!copy_directory_recursive(source_path.c_str(), dest_path.c_str(), only_missing)) {
 				ok = false;
 				break;
 			}
 		} else if (S_ISREG(info.st_mode)) {
+			if (only_missing && path_exists(dest_path.c_str())) {
+				continue;
+			}
 			if (!copy_file(source_path.c_str(), dest_path.c_str())) {
 				ok = false;
 				break;
@@ -207,7 +210,7 @@ static bool use_resource_root(std::string const &root)
 	return path_exists(config_path());
 }
 
-static bool copy_bundled_assets_to(std::string const &writable_root)
+static bool copy_bundled_assets_to(std::string const &writable_root, bool only_missing = false)
 {
 	char *base_path = SDL_GetBasePath();
 	if (!base_path) {
@@ -221,7 +224,7 @@ static bool copy_bundled_assets_to(std::string const &writable_root)
 	}
 
 	std::string dest = join_path(writable_root, "assets/redalert");
-	if (!copy_directory_recursive(source.c_str(), dest.c_str())) {
+	if (!copy_directory_recursive(source.c_str(), dest.c_str(), only_missing)) {
 		return false;
 	}
 	return path_exists(join_path(writable_root, config_path()).c_str());
@@ -235,7 +238,9 @@ static void select_resource_root(void)
 		SDL_free(pref_path);
 		make_directories(writable_root);
 		if (!path_exists(join_path(writable_root, config_path()).c_str())) {
-			copy_bundled_assets_to(writable_root);
+			copy_bundled_assets_to(writable_root, false);
+		} else {
+			copy_bundled_assets_to(writable_root, true);
 		}
 		if (use_resource_root(writable_root)) {
 			return;

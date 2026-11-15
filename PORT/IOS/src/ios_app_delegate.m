@@ -117,6 +117,29 @@ static NSString *RedAlertGetAppDelegateClassName(id self, SEL selector)
 	return [config autorelease];
 }
 
+static UIInterfaceOrientationMask RedAlert_GetSupportedOrientations(void)
+{
+	char const *env = getenv("RA_IOS_ORIENTATION");
+	if (env && env[0]) {
+		if (strcmp(env, "force_portrait") == 0 || strcmp(env, "portrait") == 0) {
+			return UIInterfaceOrientationMaskPortrait | UIInterfaceOrientationMaskPortraitUpsideDown;
+		}
+		if (strcmp(env, "force_landscape") == 0 || strcmp(env, "landscape") == 0) {
+			return UIInterfaceOrientationMaskLandscape;
+		}
+	}
+	char const *portrait_env = getenv("RA_PORTRAIT");
+	if (portrait_env && portrait_env[0]) {
+		if (strcmp(portrait_env, "force_portrait") == 0 || strcmp(portrait_env, "1") == 0) {
+			return UIInterfaceOrientationMaskPortrait | UIInterfaceOrientationMaskPortraitUpsideDown;
+		}
+		if (strcmp(portrait_env, "force_landscape") == 0 || strcmp(portrait_env, "0") == 0) {
+			return UIInterfaceOrientationMaskLandscape;
+		}
+	}
+	return UIInterfaceOrientationMaskAll;
+}
+
 - (void)redAlert_requestLandscapeGeometry
 {
 	if (@available(iOS 16.0, *)) {
@@ -141,16 +164,24 @@ static NSString *RedAlertGetAppDelegateClassName(id self, SEL selector)
 			return;
 		}
 
-		UIWindowSceneGeometryPreferencesIOS *preferences =
-			[[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:UIInterfaceOrientationMaskLandscape];
-		[window_scene requestGeometryUpdateWithPreferences:preferences errorHandler:^(NSError *error) {
-			(void)error;
-			RedAlertOrientationDebug("landscape geometry request failed");
-		}];
-		[preferences release];
+		UIInterfaceOrientationMask mask = RedAlert_GetSupportedOrientations();
+		if (mask != UIInterfaceOrientationMaskAll) {
+			UIWindowSceneGeometryPreferencesIOS *preferences =
+				[[UIWindowSceneGeometryPreferencesIOS alloc] initWithInterfaceOrientations:mask];
+			[window_scene requestGeometryUpdateWithPreferences:preferences errorHandler:^(NSError *error) {
+				(void)error;
+				RedAlertOrientationDebug("geometry request failed");
+			}];
+			[preferences release];
+		}
 
 		for (UIWindow *scene_window in window_scene.windows) {
 			[scene_window.rootViewController setNeedsUpdateOfSupportedInterfaceOrientations];
+			UIView *root_view = scene_window.rootViewController.view;
+			if (root_view && scene_window.bounds.size.width > 0 && scene_window.bounds.size.height > 0 &&
+			    !CGRectEqualToRect(root_view.frame, scene_window.bounds)) {
+				root_view.frame = scene_window.bounds;
+			}
 		}
 	} else {
 		[UIViewController attemptRotationToDeviceOrientation];
@@ -159,7 +190,7 @@ static NSString *RedAlertGetAppDelegateClassName(id self, SEL selector)
 
 - (UIInterfaceOrientationMask)application:(UIApplication *)application supportedInterfaceOrientationsForWindow:(UIWindow *)window
 {
-	return UIInterfaceOrientationMaskLandscape;
+	return RedAlert_GetSupportedOrientations();
 }
 
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions

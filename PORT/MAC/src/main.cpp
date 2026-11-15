@@ -93,5 +93,12 @@ int main(int argc, char **argv)
 		}
 		command_line += argv[index];
 	}
+	char const *env_cmd = getenv("RA_COMMAND_LINE");
+	if (env_cmd && env_cmd[0]) {
+		if (!command_line.empty()) {
+			command_line += ' ';
+		}
+		command_line += env_cmd;
+	}
 	return WinMain((HINSTANCE)0, (HINSTANCE)0, command_line.empty() ? (char *)"" : (char *)command_line.c_str(), SW_RESTORE);
 }

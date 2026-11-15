@@ -653,6 +653,7 @@ bool Select_Game(bool fade)
 #ifdef FIXIT_VERSION_3
 					if( selection == SEL_NEW_SCENARIO_CS )
 					{
+						cdcheck = 2;
 						if(!Force_CD_Available(2)) {
 						   selection = SEL_NONE;
 						   break;
@@ -664,6 +665,7 @@ bool Select_Game(bool fade)
 					}
 					else
 					{
+						cdcheck = 3;
 						if(!Force_CD_Available(3)) {
 						   selection = SEL_NONE;
 						   break;
@@ -2942,13 +2944,19 @@ static void Init_Bootstrap_Mixfiles(void)
 #ifdef FIXIT_CSII	//	Ok. ajw
 	bool ok1;
  #ifdef WIN32
-	new MFCD("HIRES1.MIX", &FastKey);
-	ok1 = MFCD::Cache("HIRES1.MIX");
-	assert(ok1);
+	CCFileClass fileHires1("HIRES1.MIX");
+	if (fileHires1.Is_Available()) {
+		new MFCD("HIRES1.MIX", &FastKey);
+		ok1 = MFCD::Cache("HIRES1.MIX");
+		assert(ok1);
+	}
  #else
-	new MFCD("LORES1.MIX", &FastKey);
-	ok1 = MFCD::Cache("LORES1.MIX");
-	assert(ok1);
+	CCFileClass fileLores1("LORES1.MIX");
+	if (fileLores1.Is_Available()) {
+		new MFCD("LORES1.MIX", &FastKey);
+		ok1 = MFCD::Cache("LORES1.MIX");
+		assert(ok1);
+	}
  #endif
 #endif
 

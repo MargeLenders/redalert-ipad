@@ -1307,7 +1307,8 @@ static inline BOOL PostMessage(HWND hwnd, UINT message, WPARAM wparam, LPARAM lp
 
 static inline UINT GetDriveType(LPCSTR root)
 {
-	if (root && (root[0] == 'c' || root[0] == 'C' || root[0] == 'd' || root[0] == 'D') && root[1] == ':') {
+	if (root && (root[0] == 'c' || root[0] == 'C' || root[0] == 'd' || root[0] == 'D' ||
+	             root[0] == 'e' || root[0] == 'E' || root[0] == 'f' || root[0] == 'F') && root[1] == ':') {
 		return DRIVE_CDROM;
 	}
 	return DRIVE_FIXED;

@@ -60,12 +60,17 @@ legacy_stage_binary="stage_""binary"
 legacy_staging_phrase="staging ""directory"
 legacy_tmp_run_phrase="stage assets into a ""temporary run directory"
 
+assert_executable scripts/extract_expansion_iso.py
 assert_help_contains scripts/run_mac_dev.sh "--prepare-only"
 assert_help_contains scripts/run_mac_dev.sh "--no-build"
 assert_help_contains scripts/run_mac_dev.sh "repo root"
 assert_help_not_contains scripts/run_mac_dev.sh "$legacy_stage_arg"
 assert_help_contains scripts/prepare_assets_from_local.sh "--allies"
 assert_help_contains scripts/prepare_assets_from_local.sh "--soviet"
+assert_help_contains scripts/prepare_assets_from_local.sh "--counterstrike"
+assert_help_contains scripts/prepare_assets_from_local.sh "--aftermath"
+assert_help_contains scripts/extract_expansion_iso.py "--counterstrike"
+assert_help_contains scripts/extract_expansion_iso.py "--aftermath"
 assert_help_contains scripts/smoke_mac_menu.sh "--seconds"
 assert_help_contains scripts/smoke_mac_menu.sh "--screenshot"
 assert_help_not_contains scripts/smoke_mac_menu.sh "$legacy_stage_arg"
@@ -78,6 +83,7 @@ assert_help_contains scripts/build_ios_debug.sh "RA_IOS_DEVELOPMENT_TEAM"
 assert_help_contains scripts/run_ios_simulator.sh "simctl"
 assert_help_contains scripts/run_ios_simulator.sh "--no-build"
 assert_help_contains scripts/run_ios_simulator.sh "--device"
+assert_help_contains scripts/run_ios_simulator.sh "--portrait"
 assert_help_contains scripts/run_ios_simulator.sh "--no-landscape"
 assert_help_contains scripts/run_linux_dev.sh "redalert_linux"
 assert_help_contains scripts/run_linux_dev.sh "--prepare-only"
@@ -232,11 +238,8 @@ perl -0ne 'exit(/static void mac_queue_mouse_button_with_cursor\([^\)]*\)\s*\{\s
 perl -0ne 'exit(/Uint32 window_flags = SDL_WINDOW_SHOWN \| SDL_WINDOW_RESIZABLE;[\s\S]*#if defined\(RA_MOBILE_TOUCH\)[\s\S]*window_flags \|= SDL_WINDOW_BORDERLESS;[\s\S]*#endif/s ? 0 : 1)' "$ROOT_DIR/PORT/MAC/src/mac_sdl_runtime.cpp" \
   || fail "mobile SDL windows must be borderless so iOS hides system chrome"
 
-perl -0ne 'exit(/#if defined\(RA_IOS\)[\s\S]*SDL_SetHint\(SDL_HINT_ORIENTATIONS,\s*"LandscapeLeft LandscapeRight"\);[\s\S]*SDL_SetHint\(SDL_HINT_IOS_HIDE_HOME_INDICATOR,\s*"1"\);[\s\S]*#endif/s ? 0 : 1)' "$ROOT_DIR/PORT/MAC/src/mac_sdl_runtime.cpp" \
-  || fail "iOS SDL windows must restrict UIKit/SDL orientation masks to landscape"
-
-perl -0ne 'exit(/Uint32 window_flags = SDL_WINDOW_SHOWN \| SDL_WINDOW_RESIZABLE;[\s\S]*#if defined\(RA_IOS\)[\s\S]*window_flags &= ~SDL_WINDOW_RESIZABLE;[\s\S]*#endif/s ? 0 : 1)' "$ROOT_DIR/PORT/MAC/src/mac_sdl_runtime.cpp" \
-  || fail "iOS SDL windows must not opt into resizable portrait-capable scenes"
+perl -0ne 'exit(/#if defined\(RA_IOS\) \|\| defined\(RA_ANDROID\)[\s\S]*SDL_SetHint\(SDL_HINT_ORIENTATIONS,\s*"LandscapeLeft LandscapeRight Portrait PortraitUpsideDown"\);[\s\S]*#endif/s ? 0 : 1)' "$ROOT_DIR/PORT/MAC/src/mac_sdl_runtime.cpp" \
+  || fail "iOS SDL windows must support auto-rotation between landscape and portrait"
 
 perl -0ne 'exit(/#if defined\(RA_IOS\)[\s\S]*flags = TPF_USE_GRAD_PAL;[\s\S]*#else[\s\S]*flags = TPF_USE_GRAD_PAL\|TPF_MEDIUM_COLOR;[\s\S]*#endif/s ? 0 : 1)' "$ROOT_DIR/CODE/TEXTBTN.CPP" \
   || fail "iOS unselected text buttons must keep gradient text visible instead of flattening into the button face"
@@ -477,6 +480,10 @@ inc_winvq_ww=(-I"$tmpdir/casefold/winvq/include/wwlib32" -I"$ROOT_DIR/WINVQ/INCL
   "$ROOT_DIR/tests/mobile_touch_hud_test.cpp" -o "$tmpdir/mobile_touch_hud_test"
 "$tmpdir/mobile_touch_hud_test"
 
+"${cxx_cmd[@]}" "${inc_port[@]}" \
+  "$ROOT_DIR/tests/portrait_layout_test.cpp" -o "$tmpdir/portrait_layout_test"
+"$tmpdir/portrait_layout_test"
+
 "${cxx_cmd[@]}" "${inc_win_wsa[@]}" \
   "$ROOT_DIR/tests/wsa_file_format_test.cpp" -o "$tmpdir/wsa_file_format_test"
 "$tmpdir/wsa_file_format_test"
@@ -509,5 +516,55 @@ inc_winvq_ww=(-I"$tmpdir/casefold/winvq/include/wwlib32" -I"$ROOT_DIR/WINVQ/INCL
 "${cxx_cmd[@]}" -DTRUE_FALSE_DEFINED -DVQADIRECT_SOUND=1 "${inc_port[@]}" "${inc_winvq[@]}" "${inc_winvq_vqm[@]}" "${inc_winvq_ww[@]}" "${inc_code[@]}" \
   "$ROOT_DIR/tests/vqa_file_smoke_test.cpp" "$ROOT_DIR/PORT/MAC/src/mac_vqa.cpp" "$ROOT_DIR/PORT/MAC/src/mac_timer.cpp" "$ROOT_DIR/CODE/LCWUNCMP.CPP" $(pkg-config --cflags --libs sdl2) -o "$tmpdir/vqa_file_smoke_test"
 (cd "$ROOT_DIR" && SDL_AUDIODRIVER=dummy "$tmpdir/vqa_file_smoke_test")
+
+assert_file_contains PORT/MAC/include/windows.h "root[0] == 'e' || root[0] == 'E' || root[0] == 'f' || root[0] == 'F'"
+assert_file_contains CODE/CDFILE.CPP "assets/redalert/counterstrike/"
+assert_file_contains CODE/CDFILE.CPP "assets/redalert/aftermath/"
+perl -0ne 'exit(/CCFileClass file\("EXPAND\.MIX"\);\s*bInstalled = file\.Is_Available\(\);/s ? 0 : 1)' "$ROOT_DIR/CODE/CONQUER.CPP" \
+  || fail "CODE/CONQUER.CPP missing EXPAND.MIX fallback"
+perl -0ne 'exit(/CCFileClass file\("EXPAND2\.MIX"\);\s*bInstalled = file\.Is_Available\(\);/s ? 0 : 1)' "$ROOT_DIR/CODE/CONQUER.CPP" \
+  || fail "CODE/CONQUER.CPP missing EXPAND2.MIX fallback"
+assert_file_contains CODE/INIT.CPP 'CCFileClass fileHires1("HIRES1.MIX");'
+assert_file_contains CODE/INIT.CPP 'CCFileClass fileLores1("LORES1.MIX");'
+assert_file_contains PORT/IOS/src/ios_main.cpp "copy_bundled_assets_to(writable_root, true)"
+
+python3 - "$ROOT_DIR/scripts/extract_expansion_iso.py" "$tmpdir" <<'PY'
+import importlib.util
+import pathlib
+import struct
+import sys
+
+script_path = pathlib.Path(sys.argv[1])
+tmp_dir = pathlib.Path(sys.argv[2])
+
+spec = importlib.util.spec_from_file_location("extract_expansion_iso", script_path)
+mod = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(mod)
+
+payload = b"WESTWOOD_TEST_MIX_PAYLOAD"
+rtp_rec = (
+    b"A$" + b"\x00" * 10 + b"\x01"
+    + struct.pack("<II", len(payload), len(payload))
+    + b"EXPAND.MIX\x00"
+    + payload
+    + b"\x00\x10"
+)
+rtp_file = tmp_dir / "CSTRIKE.RTP"
+rtp_file.write_bytes(rtp_rec)
+
+out_dir = tmp_dir / "out"
+extracted = mod.extract_rtp_add_files(str(rtp_file), {"EXPAND.MIX"}, [str(out_dir)])
+assert extracted == {"EXPAND.MIX": len(payload)}, f"Unexpected extracted map: {extracted}"
+assert (out_dir / "EXPAND.MIX").read_bytes() == payload, "RTP payload mismatch"
+
+main_mix = tmp_dir / "MAIN.MIX"
+main_mix.write_bytes(
+    b"PADDING[Missions]\r\nSCM25EA.INI=2300\r\nSCMA1EA.INI=2400\r\n"
+)
+mod.extract_pkt_files_from_main_mix(str(main_mix), "counterstrike", [str(out_dir)])
+mod.extract_pkt_files_from_main_mix(str(main_mix), "aftermath", [str(out_dir)])
+assert "SCM25EA.INI=2300" in (out_dir / "CSTRIKE.PKT").read_text(encoding="latin1")
+assert "SCMA1EA.INI=2400" in (out_dir / "AFTMATH.PKT").read_text(encoding="latin1")
+PY
 
 echo "run script tests passed"

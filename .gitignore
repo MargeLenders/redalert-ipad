@@ -64,3 +64,5 @@ docs/superpowers/
 github/
 Github/
 githib/
+__pycache__/
+*.pyc

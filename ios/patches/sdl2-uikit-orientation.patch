@@ -1,0 +1,95 @@
+--- a/src/video/uikit/SDL_uikitvideo.m	2025-01-01 10:47:53
++++ b/src/video/uikit/SDL_uikitvideo.m	2026-11-14 21:02:17
+@@ -199,7 +199,10 @@
+     SDL_WindowData *data = (__bridge SDL_WindowData *) window->driverdata;
+     CGRect frame = screen.bounds;
+ #if !TARGET_OS_TV
+-    UIInterfaceOrientation orient;
++    UIInterfaceOrientation orient = UIInterfaceOrientationUnknown;
++    NSUInteger supported;
++    BOOL supportsLandscape;
++    BOOL supportsPortrait;
+     BOOL landscape;
+     BOOL fullscreen;
+ #endif
+@@ -212,17 +215,35 @@
+     }
+ 
+ #if !TARGET_OS_TV
+-    /* iOS 10 seems to have a bug where, in certain conditions, putting the
+-     * device to sleep with the a landscape-only app open, re-orienting the
+-     * device to portrait, and turning it back on will result in the screen
+-     * bounds returning portrait orientation despite the app being in landscape.
+-     * This is a workaround until a better solution can be found.
+-     * https://bugzilla.libsdl.org/show_bug.cgi?id=3505
+-     * https://bugzilla.libsdl.org/show_bug.cgi?id=3465
+-     * https://forums.developer.apple.com/thread/65337 */
+-    orient = [UIApplication sharedApplication].statusBarOrientation;
+-    landscape = UIInterfaceOrientationIsLandscape(orient) ||
+-                    !(UIKit_GetSupportedOrientations(window) & (UIInterfaceOrientationMaskPortrait | UIInterfaceOrientationMaskPortraitUpsideDown));
++    if (@available(iOS 13.0, *)) {
++        if (data != nil && data.uiwindow != nil && data.uiwindow.windowScene != nil) {
++            orient = data.uiwindow.windowScene.interfaceOrientation;
++        }
++        if (orient == UIInterfaceOrientationUnknown) {
++            for (UIScene *scene in [UIApplication sharedApplication].connectedScenes) {
++                if ([scene isKindOfClass:[UIWindowScene class]] &&
++                    scene.activationState != UISceneActivationStateUnattached) {
++                    UIInterfaceOrientation sceneOrient = ((UIWindowScene *)scene).interfaceOrientation;
++                    if (sceneOrient != UIInterfaceOrientationUnknown) {
++                        orient = sceneOrient;
++                        break;
++                    }
++                }
++            }
++        }
++    }
++    if (orient == UIInterfaceOrientationUnknown) {
++        orient = [UIApplication sharedApplication].statusBarOrientation;
++    }
++
++    supported = UIKit_GetSupportedOrientations(window);
++    supportsLandscape = (supported & UIInterfaceOrientationMaskLandscape) != 0;
++    supportsPortrait = (supported & (UIInterfaceOrientationMaskPortrait | UIInterfaceOrientationMaskPortraitUpsideDown)) != 0;
++    if (orient != UIInterfaceOrientationUnknown) {
++        landscape = UIInterfaceOrientationIsLandscape(orient) || !supportsPortrait;
++    } else {
++        landscape = ((frame.size.width > frame.size.height) && supportsLandscape) || !supportsPortrait;
++    }
+     fullscreen = CGRectEqualToRect(screen.bounds, frame);
+ 
+     /* The orientation flip doesn't make sense when the window is smaller
+--- a/src/video/uikit/SDL_uikitviewcontroller.m	2025-01-01 10:47:53
++++ b/src/video/uikit/SDL_uikitviewcontroller.m	2026-11-14 21:02:17
+@@ -225,6 +225,20 @@
+ 
+ - (void)viewDidLayoutSubviews
+ {
++    BOOL kbVisible = NO;
++#ifdef SDL_IPHONE_KEYBOARD
++    kbVisible = keyboardVisible;
++#endif
++    SDL_WindowData *data = (window && window->driverdata) ? (__bridge SDL_WindowData *)window->driverdata : nil;
++    if (data != nil && data.uiwindow != nil && !kbVisible) {
++        CGRect targetBounds = data.uiwindow.bounds;
++        if (targetBounds.size.width > 0 && targetBounds.size.height > 0 &&
++            !CGRectEqualToRect(self.view.frame, targetBounds)) {
++            self.view.frame = targetBounds;
++            [self.view layoutSubviews];
++        }
++    }
++
+     const CGSize size = self.view.bounds.size;
+     int w = (int) size.width;
+     int h = (int) size.height;
+@@ -468,6 +482,10 @@
+ 
+ - (void)keyboardWillHide:(NSNotification *)notification
+ {
++    if (!keyboardVisible && self.keyboardHeight == 0) {
++        return;
++    }
++
+     BOOL shouldStopTextInput = NO;
+ 
+     if (SDL_IsTextInputActive() && !showingKeyboard && !rotatingOrientation) {

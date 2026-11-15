@@ -439,11 +439,12 @@ int CDFileClass::Set_Search_Drives(char * pathlist)
 void CDFileClass::Add_Search_Drive(char *path)
 {
 	char normalized[_MAX_PATH];
-	char const *paths[2];
+	char const *paths[3];
 	int count = 1;
 
 	paths[0] = normalized;
 	paths[1] = NULL;
+	paths[2] = NULL;
 
 	strncpy(normalized, path, sizeof(normalized) - 1);
 	normalized[sizeof(normalized) - 1] = '\0';
@@ -466,6 +467,20 @@ void CDFileClass::Add_Search_Drive(char *path)
 				paths[0] = "assets/redalert/soviet/";
 				paths[1] = "assets/redalert/soviet/INSTALL/";
 				count = 2;
+				break;
+
+			case 'E':
+				paths[0] = "assets/redalert/counterstrike/";
+				paths[1] = "assets/redalert/counterstrike/INSTALL/";
+				paths[2] = "assets/redalert/allies/INSTALL/";
+				count = 3;
+				break;
+
+			case 'F':
+				paths[0] = "assets/redalert/aftermath/";
+				paths[1] = "assets/redalert/aftermath/INSTALL/";
+				paths[2] = "assets/redalert/allies/INSTALL/";
+				count = 3;
 				break;
 		}
 	}
