@@ -253,6 +253,18 @@ RA_IOS_BUNDLE_IDENTIFIER="com.yourname.redalert" scripts/build_ios_debug.sh --de
 
 ---
 
+## ☕ Support the Project
+
+If you appreciate the effort put into porting Command & Conquer: Red Alert (1996) to iPadOS and enjoy playing it natively on Apple Silicon, consider buying me a coffee to support future updates and maintenance!
+
+<p align="center">
+  <a href="https://www.buymeacoffee.com/margelenders" target="_blank">
+    <img src="https://cdn.buymeacoffee.com/buttons/v2/default-yellow.png" alt="Buy Me A Coffee" height="50" width="210">
+  </a>
+</p>
+
+---
+
 ## ⚖️ Legal Disclaimer & Notice
 
 * **Command & Conquer: Red Alert**: © 1996 Electronic Arts Inc. All rights reserved. Neither this repository nor its authors distribute proprietary game assets, archives, or audio.
